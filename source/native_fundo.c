@@ -846,17 +846,18 @@ static int ExtractResource(const wchar_t *name, const wchar_t *target) {
     return ok;
 }
 
-static void ExtractEmbedded(void) {
+/* Extrai as dependências para a pasta de dados do utilizador, nunca ao lado do exe. */
+static void ExtractEmbedded(const wchar_t *installDir) {
     wchar_t p[MAX_PATH];
-    JoinPath(p, g_exeDir, L"libwebp.dll");
+    JoinPath(p, installDir, L"libwebp.dll");
     if (!FileExistsW(p)) ExtractResource(L"WEBP_DLL", p);
-    JoinPath(p, g_exeDir, L"libsharpyuv.dll");
+    JoinPath(p, installDir, L"libsharpyuv.dll");
     if (!FileExistsW(p)) ExtractResource(L"SHARPYUV_DLL", p);
-    JoinPath(p, g_exeDir, L"LEIA-ME.txt");
+    JoinPath(p, installDir, L"LEIA-ME.txt");
     if (!FileExistsW(p)) ExtractResource(L"GUIDE_TXT", p);
 
     wchar_t dist[MAX_PATH];
-    JoinPath(dist, g_exeDir, L"dist");
+    JoinPath(dist, installDir, L"dist");
     CreateDirectoryW(dist, NULL);
     JoinPath(p, dist, L"gui-experimental.cjs");
     if (!FileExistsW(p)) ExtractResource(L"BUNDLE_JS", p);
@@ -992,7 +993,6 @@ static void AddPluginEntry(const wchar_t *configFile, const wchar_t *pluginDir) 
     FILE *f = _wfopen(configFile, L"rb");
     if (f) { n = fread(json, 1, sizeof(json) - 1, f); fclose(f); }
     json[n] = 0;
-    if (strstr(json, "opencode-wallpaper")) return; /* já registado */
 
     char entry[MAX_PATH * 2];
     wchar_t forward[MAX_PATH];
@@ -1002,6 +1002,28 @@ static void AddPluginEntry(const wchar_t *configFile, const wchar_t *pluginDir) 
     int m = WideCharToMultiByte(CP_UTF8, 0, forward, -1, entry, MAX_PATH * 2 - 1, NULL, NULL);
     if (m <= 0) return;
     entry[m] = 0;
+
+    /* Já registado: atualizar o caminho para a nova pasta de dados. */
+    char *key = strstr(json, "opencode-wallpaper");
+    if (key) {
+        char *start = key;
+        while (start > json && *start != '"') start--;
+        char *end = strchr(start + 1, '"');
+        if (*start == '"' && end && end > start + 1) {
+            size_t prefix = (size_t)(start + 1 - json);
+            size_t oldLen = (size_t)(end - start - 1);
+            size_t newLen = strlen(entry);
+            char out[20000];
+            if (prefix + newLen + (strlen(json) - prefix - oldLen) + 2 < sizeof(out)) {
+                memcpy(out, json, prefix);
+                memcpy(out + prefix, entry, newLen);
+                memcpy(out + prefix + newLen, end, strlen(json) - prefix - oldLen + 1);
+                FILE *o = _wfopen(configFile, L"wb");
+                if (o) { fwrite(out, 1, strlen(out), o); fclose(o); }
+            }
+        }
+        return;
+    }
 
     char addition[MAX_PATH * 2 + 64];
     _snprintf(addition, sizeof(addition) - 1, "\"plugins\": [\"%s\"]", entry);
@@ -1032,13 +1054,24 @@ static void ResolveLocations(void) {
     wchar_t *slash = wcsrchr(g_exeDir, L'\\');
     if (slash) *slash = 0;
 
-    /* extrair tudo o que está dentro do exe (pacote de ficheiro unico) */
-    ExtractEmbedded();
+    /* Pasta de dados do utilizador: %LOCALAPPDATA%\Wallpaper OpenCode.
+       O exe permanece exatamente onde a pessoa o descarregou. */
+    wchar_t local[MAX_PATH] = L"";
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH) || !local[0]) {
+        wchar_t home[MAX_PATH];
+        GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
+        JoinPath(local, home, L"AppData\\Local");
+    }
+    JoinPath(g_pluginDir, local, L"Wallpaper OpenCode");
+    CreateDirectoryW(g_pluginDir, NULL);
 
-    /* 1) diretório de configuração do OpenCode */
+    /* Extrai as dependências para essa pasta (nunca ao lado do exe). */
+    ExtractEmbedded(g_pluginDir);
+
+    /* Diretório de configuração do OpenCode */
     wchar_t cfg[MAX_PATH] = L"";
     const wchar_t *xdg = _wgetenv(L"XDG_CONFIG_HOME");
-    if (xdg && xdg[0]) JoinPath(cfg, xdg, L"opencode"); // usar mesmo que ainda nao exista
+    if (xdg && xdg[0]) JoinPath(cfg, xdg, L"opencode");
     if (!cfg[0]) {
         wchar_t home[MAX_PATH];
         GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
@@ -1049,89 +1082,12 @@ static void ResolveLocations(void) {
         GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
         JoinPath(cfg, appdata, L"opencode");
     }
-
-    /* 2) ler o plugin registado no opencode.json */
+    CreateDirectoryW(cfg, NULL);
     wchar_t cfgJson[MAX_PATH];
     JoinPath(cfgJson, cfg, L"opencode.json");
-    int foundDir = 0;
-    FILE *f = _wfopen(cfgJson, L"rb");
-    if (f) {
-        char json[16384];
-        size_t n = fread(json, 1, sizeof(json) - 1, f);
-        fclose(f);
-        json[n] = 0;
-        char *key = strstr(json, "opencode-wallpaper");
-        if (key) {
-            char *p = key;
-            while (p > json && *p != '"') p--;
-            if (*p == '"' && p < key) {
-                char *end = strchr(p + 1, '"');
-                if (end && end > p + 1) {
-                    char value[2048];
-                    size_t len = (size_t)(end - p - 1);
-                    if (len < sizeof(value)) {
-                        memcpy(value, p + 1, len);
-                        value[len] = 0;
-                        wchar_t wide[MAX_PATH];
-                        if (MultiByteToWideChar(CP_UTF8, 0, value, -1, wide, MAX_PATH) > 0 &&
-                            (wide[0] == L'D' || wide[0] == L'C' || wide[0] == L'E' || wide[0] == L'/')) {
-                            for (wchar_t *q = wide; *q; q++) if (*q == L'/') *q = L'\\';
-                            wcsncpy(g_pluginDir, wide, MAX_PATH - 1);
-                            g_pluginDir[MAX_PATH - 1] = 0;
-                            foundDir = 1;
-                        }
-                    }
-                }
-            }
-        }
-    }
+    AddPluginEntry(cfgJson, g_pluginDir);
 
-    /* 3) se não há plugin registado, usar a pasta do exe como origem e instalar */
-    if (!foundDir || !DirExistsW(g_pluginDir)) {
-        wchar_t probe[MAX_PATH];
-        JoinPath(probe, g_exeDir, L"dist\\gui-experimental.cjs");
-        if (FileExistsW(probe)) {
-            wcsncpy(g_pluginDir, g_exeDir, MAX_PATH - 1);
-            g_pluginDir[MAX_PATH - 1] = 0;
-        } else {
-            wchar_t def[MAX_PATH];
-            JoinPath(def, cfg, L"plugins\\opencode-wallpaper");
-            wcsncpy(g_pluginDir, def, MAX_PATH - 1);
-            g_pluginDir[MAX_PATH - 1] = 0;
-        }
-    }
-
-    /* 4) garantir que a pasta de destino existe e copiar o pacote */
-    wchar_t target[MAX_PATH];
-    if (foundDir && DirExistsW(g_pluginDir)) {
-        wcsncpy(target, g_pluginDir, MAX_PATH - 1);
-    } else {
-        JoinPath(target, cfg, L"plugins\\opencode-wallpaper");
-        wcsncpy(g_pluginDir, target, MAX_PATH - 1);
-        g_pluginDir[MAX_PATH - 1] = 0;
-    }
-    CreateDirectoryW(cfg, NULL);
-    wchar_t pluginsDir[MAX_PATH];
-    JoinPath(pluginsDir, cfg, L"plugins");
-    CreateDirectoryW(pluginsDir, NULL);
-    wchar_t dist[MAX_PATH];
-    JoinPath(dist, target, L"dist");
-    CreateDirectoryW(target, NULL);
-    CreateDirectoryW(dist, NULL);
-
-    wchar_t from[MAX_PATH], to[MAX_PATH];
-    JoinPath(from, g_exeDir, L"dist\\gui-experimental.cjs");
-    JoinPath(to, dist, L"gui-experimental.cjs");
-    if (!FileExistsW(to)) CopyOne(from, to);
-
-    const wchar_t *files[] = { L"libwebp.dll", L"libsharpyuv.dll", L"TrocarFundo.exe", L"LEIA-ME.txt" };
-    for (int i = 0; i < 4; i++) {
-        JoinPath(from, g_exeDir, files[i]);
-        JoinPath(to, target, files[i]);
-        if (!FileExistsW(to)) CopyOne(from, to);
-    }
-    AddPluginEntry(cfgJson, target);
-    if (!foundDir) g_installedNow = 1;
+    g_installedNow = 1;
 
     JoinPath(g_fitFile, g_pluginDir, L"wallpaper-fit.png");
     JoinPath(g_stateFile, g_pluginDir, L"wallpaper.txt");
@@ -1153,7 +1109,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmd, int show) {
     ResolveLocations();
     CheckForUpdates();
     if (g_installedNow) {
-        strcpy(g_status, "Pacote instalado na pasta do OpenCode. Recarregue o app uma vez.");
+        strcpy(g_status, "Dependencias instaladas em: AppData\\Local\\Wallpaper OpenCode. Recarregue o OpenCode uma vez.");
     }
     DetectWindowsTheme();
     HRESULT comStatus = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);

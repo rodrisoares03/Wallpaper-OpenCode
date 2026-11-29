@@ -4,8 +4,9 @@ Este repositório serve para distribuir **um único executável** que instala o 
 
 ## Ficheiros
 
-- `TrocarFundo.exe` — o executável único (o que as pessoas descarregam)
+- `TrocarFundo.exe` — o executável único (o que as pessoas descarregam); **fica sempre onde foi descarregado**
 - `LEIA-ME.txt` — instruções para o utilizador final
+- As dependências são instaladas em `%LOCALAPPDATA%\Wallpaper OpenCode` (nunca ao lado do exe)
 - `source/` — código-fonte C, recursos, plugin e DLLs WebP
 - `.github/workflows/release.yml` — cria a release quando faz push de uma tag `v*`
 

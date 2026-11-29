@@ -1,46 +1,40 @@
 ========================================================
- OPENCODE - ESTUDIO DE FUNDO (PACOTE PORTATIL)
+ OPENCODE - ESTUDIO DE FUNDO (exe unico)
 ========================================================
-
-O que é
--------
-Um executavel nativo em C (Win32/GDI+) que troca o fundo do
-OpenCode Desktop. Nao precisa de Python, .NET nem instalacao.
 
 Como usar
 ---------
-1. Extraia esta pasta para onde quiser.
-2. Dê dois cliques em TrocarFundo.exe.
-3. O programa:
-   - encontra a janela do OpenCode e a sua resolucao;
-   - localiza a pasta de configuracao do OpenCode
-     (XDG_CONFIG_HOME\opencode, ~/.config/opencode ou %APPDATA%\opencode);
-   - copia o plugin (dist\gui-experimental.cjs), os DLLs e este exe
-     para a pasta do plugin;
-   - regista o plugin no opencode.json, se ainda nao estiver.
+1. Coloque TrocarFundo.exe onde quiser (Downloads, Ambiente de
+   Trabalho, etc.) e dê dois cliques. O exe fica EXATAMENTE onde
+   foi descarregado — nunca é copiado para outra pasta.
+2. Todas as dependências são instaladas em:
+
+       %LOCALAPPDATA%\Wallpaper OpenCode
+       (normalmente C:\Users\<utilizador>\AppData\Local\Wallpaper OpenCode)
+
+   Lá ficam o plugin (dist\gui-experimental.cjs), libwebp.dll,
+   libsharpyuv.dll e o LEIA-ME.txt.
+3. O exe regista automaticamente o plugin no opencode.json.
 4. Recarregue o OpenCode uma vez:
    Settings > Extensions > Plugins > Reload no "opencode-wallpaper".
-5. Escolha a imagem (ou arraste para a previa) e clique em
+5. Escolha a imagem (ou arraste para a prévia) e clique em
    "Aplicar fundo". O fundo muda sozinho em ~2 segundos.
+
+Ficheiros escritos na pasta Wallpaper OpenCode
+------------------------------------------------
+   wallpaper.txt        - caminho da imagem aplicada
+   wallpaper-source.txt - caminho da imagem original
+   wallpaper-fit.png    - imagem ajustada à janela
 
 WebP
 ----
-O descodificador oficial libwebp 1.4.0 esta incluido nesta pasta
-(libwebp.dll + libsharpyuv.dll). Nao e preciso instalar a
-"WebP Image Extension" da Microsoft Store.
-
-Ficheiros escritos
-------------------
-Na pasta onde o plugin foi instalado:
-   wallpaper.txt        - caminho da imagem aplicada
-   wallpaper-source.txt - caminho da imagem original
-   wallpaper-fit.png    - imagem redimensionada para a janela
+O descodificador oficial libwebp 1.4.0 está incluído na pasta de
+dependências. Não é preciso instalar a WebP Image Extension.
 
 Atalhos
 -------
 Ctrl+O = escolher imagem | Enter = aplicar | Esc = sair
 
-Nota
-----
-Se o Windows mostrar SmartScreen, clique em
-"Mais informacoes" > "Executar assim mesmo" (o exe nao e assinado).
+SmartScreen
+-----------
+O exe não é assinado: "Mais informacoes" > "Executar assim mesmo".
