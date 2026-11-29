@@ -57,7 +57,8 @@
 #define C_GOOD    0x1AA778
 #define C_BAD     0xD9545D
 
-static const CLSID CLSID_PNG = {0x557CF406,0x1A04,0x11D3,{0x9A,0x73,0x00,0x00,0xF8,0x1E,0xF3,0x2E}};
+static const CLSID CLSID_PNG  = {0x557CF406,0x1A04,0x11D3,{0x9A,0x73,0x00,0x00,0xF8,0x1E,0xF3,0x2E}};
+static const CLSID CLSID_JPEG = {0x557CF401,0x1A04,0x11D3,{0x9A,0x73,0x00,0x00,0xF8,0x1E,0xF3,0x2E}};
 
 typedef struct { int x, y, w, h; } RectI;
 
@@ -241,7 +242,8 @@ static int CopyOne(const wchar_t *from, const wchar_t *to) {
 }
 
 static void SaveFitted(void) {
-    GdipSaveImageToFile(g_fitted, g_fitFile, &CLSID_PNG, NULL);
+    /* JPEG em vez de PNG: ficheiro muito menor, atualização do fundo mais rápida. */
+    GdipSaveImageToFile(g_fitted, g_fitFile, &CLSID_JPEG, NULL);
     wchar_t forward[MAX_PATH];
     wcsncpy(forward, g_fitFile, MAX_PATH - 1);
     forward[MAX_PATH - 1] = 0;
@@ -250,7 +252,11 @@ static void SaveFitted(void) {
 
     if (g_legacyStateFile[0]) {
         CopyOne(g_fitFile, g_legacyFitFile);
-        WriteUtf8File(g_legacyStateFile, forward);
+        wchar_t legacyForward[MAX_PATH];
+        wcsncpy(legacyForward, g_legacyFitFile, MAX_PATH - 1);
+        legacyForward[MAX_PATH - 1] = 0;
+        ToForward(legacyForward);
+        WriteUtf8File(g_legacyStateFile, legacyForward);
     }
 }
 
@@ -294,7 +300,8 @@ static void Refit(void) {
     }
     GdipDeleteGraphics(g);
     g_fitted = (GpImage *)bmp;
-    SaveFitted();
+    /* Não gravar em disco aqui: os toggles devem ser imediatos.
+       A gravação acontece só ao clicar em "Aplicar fundo". */
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
 
@@ -1294,7 +1301,7 @@ static void ResolveLocations(void) {
 
     g_installedNow = 1;
 
-    JoinPath(g_fitFile, g_pluginDir, L"wallpaper-fit.png");
+    JoinPath(g_fitFile, g_pluginDir, L"wallpaper-fit.jpg");
     JoinPath(g_stateFile, g_pluginDir, L"wallpaper.txt");
     JoinPath(g_sourceFile, g_pluginDir, L"wallpaper-source.txt");
     JoinPath(g_bundleFile, g_pluginDir, L"dist\\gui-experimental.cjs");
@@ -1305,7 +1312,7 @@ static void ResolveLocations(void) {
     wcsncpy(legacyDir, legacy, MAX_PATH - 1);
     legacyDir[MAX_PATH - 1] = 0;
     if (DirExistsW(legacyDir)) {
-        JoinPath(g_legacyFitFile, legacyDir, L"wallpaper-fit.png");
+        JoinPath(g_legacyFitFile, legacyDir, L"wallpaper-fit.jpg");
         JoinPath(g_legacyStateFile, legacyDir, L"wallpaper.txt");
     }
 }
