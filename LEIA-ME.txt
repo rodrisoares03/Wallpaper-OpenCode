@@ -15,12 +15,24 @@ Como usar
    Lá ficam o plugin (dist\gui-experimental.cjs), libwebp.dll,
    libsharpyuv.dll e o LEIA-ME.txt.
 3. O exe regista automaticamente o plugin no opencode.json.
-4. Recarregue o OpenCode uma vez:
+4. Na primeira vez, recarregue o OpenCode uma vez:
    Settings > Extensions > Plugins > Reload no "opencode-wallpaper".
 5. Escolha a imagem (ou arraste para a prévia) e clique em
    "Aplicar fundo".
 6. Não é preciso reiniciar: o OpenCode aplica a nova imagem
    automaticamente em segundos.
+
+Funcoes extras
+--------------
+- Notificacoes ricas dentro da app (icone, titulo, mensagem e
+  barra de tempo), para tema atualizado, imagem pronta, modo,
+  tonalidade e fundo removido. Clique na notificacao para fechar.
+- Icone na bandeja do sistema: duplo clique abre o painel; botao
+  direito mostra Recently usadas (historico), abrir, escolher,
+  remover e sair.
+- Historico das ultimas 8 imagens em wallpaper-history.txt.
+- H = aplicar a imagem seguinte do historico.
+- Modos de enquadramento, escurecimento e tema claro/escuro.
 
 Ficheiros escritos na pasta Wallpaper OpenCode
 ------------------------------------------------
@@ -35,7 +47,7 @@ dependências. Não é preciso instalar a WebP Image Extension.
 
 Atalhos
 -------
-Ctrl+O = escolher imagem | Enter = aplicar | Esc = sair
+Ctrl+O = escolher | Enter = aplicar | H = historico | Esc = sair
 
 SmartScreen
 -----------

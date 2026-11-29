@@ -80,11 +80,91 @@ static wchar_t g_fitFile[MAX_PATH];
 static wchar_t g_stateFile[MAX_PATH];
 static wchar_t g_sourceFile[MAX_PATH];
 static wchar_t g_bundleFile[MAX_PATH];
+static wchar_t g_historyFile[MAX_PATH] = L"";
+static wchar_t g_history[8][MAX_PATH];
+static int g_historyCount = 0;
+static HINSTANCE g_hInst = NULL;
+static NOTIFYICONDATAW g_nid;
+#define WM_APP_TRAY (WM_USER + 1)
+#define ID_TRAY_SHOW 300
+#define ID_TRAY_PICK 301
+#define ID_TRAY_CLEAR 302
+#define ID_TRAY_EXIT 303
+#define ID_TRAY_HIST 400
 static wchar_t g_legacyStateFile[MAX_PATH] = L"";
 static wchar_t g_legacyFitFile[MAX_PATH] = L"";
 static int g_installedNow = 0;
 static char g_status[256] = "Pronto. Escolha uma imagem.";
 static int g_statusError = 0;
+
+/* notificação rica dentro da app */
+static wchar_t g_toastTitle[128] = L"";
+static wchar_t g_toastMsg[300] = L"";
+static int g_toastEnd = 0;
+static int g_toastKind = 0;
+static RectI r_toast = {0, 0, 0, 0};
+
+static RECT ToastRect(void) {
+    RECT rc = {r_toast.x, r_toast.y, r_toast.x + r_toast.w, r_toast.y + r_toast.h};
+    return rc;
+}
+
+static void ShowToast(const wchar_t *title, const wchar_t *msg, int kind) {
+    wcsncpy(g_toastTitle, title, 127); g_toastTitle[127] = 0;
+    wcsncpy(g_toastMsg, msg, 299); g_toastMsg[299] = 0;
+    g_toastKind = kind;
+    g_toastEnd = (int)GetTickCount() + 5200;
+    r_toast.x = W - 400; r_toast.y = H - 190; r_toast.w = 370; r_toast.h = 76;
+    if (g_hwnd) {
+        SetTimer(g_hwnd, 2, 100, NULL);
+        RECT tr = ToastRect();
+        InvalidateRect(g_hwnd, &tr, FALSE);
+    }
+}
+
+static void LoadHistory(void) {
+    g_historyCount = 0;
+    if (!g_historyFile[0]) return;
+    FILE *f = _wfopen(g_historyFile, L"rb");
+    if (!f) return;
+    char line[2048];
+    while (fgets(line, sizeof(line), f) && g_historyCount < 8) {
+        size_t n = strlen(line);
+        while (n && (line[n-1] == '\n' || line[n-1] == '\r')) line[--n] = 0;
+        if (n < 3) continue;
+        wchar_t wide[MAX_PATH];
+        if (MultiByteToWideChar(CP_UTF8, 0, line, -1, wide, MAX_PATH) > 0 && wide[0]) {
+            int dup = 0;
+            for (int i = 0; i < g_historyCount; i++) if (wcscmp(g_history[i], wide) == 0) { dup = 1; break; }
+            if (!dup) {
+                wcsncpy(g_history[g_historyCount++], wide, MAX_PATH - 1);
+                g_history[g_historyCount-1][MAX_PATH-1] = 0;
+            }
+        }
+    }
+    fclose(f);
+}
+
+static void AddHistory(const wchar_t *path) {
+    if (!g_historyFile[0] || !path[0]) return;
+    int exists = 0;
+    for (int i = 0; i < g_historyCount; i++) if (wcscmp(g_history[i], path) == 0) { exists = 1; break; }
+    if (!exists) {
+        if (g_historyCount < 8) g_historyCount++;
+        for (int i = g_historyCount - 1; i > 0; i--)
+            wcsncpy(g_history[i], g_history[i-1], MAX_PATH - 1);
+        wcsncpy(g_history[0], path, MAX_PATH - 1);
+        g_history[0][MAX_PATH-1] = 0;
+    }
+    FILE *f = _wfopen(g_historyFile, L"wb");
+    if (!f) return;
+    for (int i = 0; i < g_historyCount; i++) {
+        char line[2048];
+        int n = WideCharToMultiByte(CP_UTF8, 0, g_history[i], -1, line, sizeof(line) - 2, NULL, NULL);
+        if (n > 0) { line[n-1] = '\n'; fwrite(line, 1, n, f); }
+    }
+    fclose(f);
+}
 static int g_hover = -1;    /* indice do botao sob o mouse */
 
 static RectI r_preview = {104, 154, 700, 368};
@@ -429,9 +509,11 @@ static void LoadImageFile(const wchar_t *path) {
     wcsncpy(g_sourcePath, path, MAX_PATH - 1);
     g_sourcePath[MAX_PATH - 1] = 0;
     WriteUtf8File(g_sourceFile, path);
+    AddHistory(path);
     Refit();
     strcpy(g_status, "Imagem carregada. Clique em Aplicar fundo.");
     g_statusError = 0;
+    ShowToast(L"Imagem pronta", L"Pré-visualizada. Clique em Aplicar fundo.", 1);
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
 
@@ -459,9 +541,7 @@ static void Apply(void) {
         g_statusError = 0;
         InvalidateRect(g_hwnd, NULL, FALSE);
 
-        MessageBoxW(g_hwnd,
-            L"Fundo alterado com sucesso!\n\nO OpenCode aplica a nova imagem automaticamente, sem precisar de reiniciar.",
-            L"Fundo alterado", MB_OK | MB_ICONINFORMATION);
+        ShowToast(L"Tema atualizado", L"Personalizada — o OpenCode aplica a imagem em segundos.", 0);
     }
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
@@ -480,6 +560,7 @@ static void Remove(void) {
     g_sourcePath[0] = 0;
     strcpy(g_status, "Fundo removido.");
     g_statusError = 0;
+    ShowToast(L"Fundo removido", L"O OpenCode voltou ao tema original.", 2);
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
 
@@ -705,6 +786,29 @@ static void Paint(HDC hdc) {
     wchar_t sw[300]; MultiByteToWideChar(CP_UTF8,0,g_status,-1,sw,300); text(hdc,sw,124,675,670,40,hFontSmall,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
     DrawButton(hdc,r_apply,L"Aplicar fundo",C_GOOD,g_hover==1);
     DrawButton(hdc,r_remove,L"Remover",C_SURF,g_hover==2);
+
+    /* notificação rica */
+    if (g_toastEnd && (int)GetTickCount() < g_toastEnd && r_toast.w > 0) {
+        fillround(g, r_toast.x - 4, r_toast.y - 4, r_toast.w + 8, r_toast.h + 8, 14, (ARGB)0x2A6457E8);
+        fillround(g, r_toast.x, r_toast.y, r_toast.w, r_toast.h, 12, (ARGB)0xF41B1F2B);
+        drawround(hdc, r_toast.x, r_toast.y, r_toast.w, r_toast.h, 12, rgb(C_ACCENT));
+        fillround(g, r_toast.x, r_toast.y, 6, r_toast.h, 3,
+                  (ARGB)(g_toastKind == 2 ? 0xFFF47E7E : g_toastKind == 1 ? 0xFF5ECDD8 : 0xFF5CD39E));
+
+        if (g_logo) GdipDrawImageRectI(g, g_logo, r_toast.x + 16, r_toast.y + 14, 44, 44);
+
+        text(hdc, g_toastTitle, r_toast.x + 72, r_toast.y + 12, r_toast.w - 90, 22,
+             hFontBold, C_TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        text(hdc, g_toastMsg, r_toast.x + 72, r_toast.y + 34, r_toast.w - 90, 24,
+             hFontSmall, C_MUTED, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+
+        int total = 5200, left = g_toastEnd - (int)GetTickCount();
+        if (left < 0) left = 0;
+        int barW = (int)((long long)(r_toast.w - 24) * left / total);
+        fillround(g, r_toast.x + 12, r_toast.y + r_toast.h - 10, r_toast.w - 24, 4, 2, (ARGB)0xFF2C3242);
+        if (barW > 0) fillround(g, r_toast.x + 12, r_toast.y + r_toast.h - 10, barW, 4, 2, (ARGB)0xFF7060F8);
+    }
+
     GdipDeleteGraphics(g); drawround(hdc,0,0,W-1,H-1,16,rgb(C_BORDER));
 }
 static int HitTest(int x, int y) {
@@ -740,8 +844,18 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
     switch (msg) {
     case WM_CREATE:
         g_hwnd = h;
+        g_hInst = (HINSTANCE)GetWindowLongPtr(h, GWLP_HINSTANCE);
         DragAcceptFiles(h, TRUE);
         SetWindowRgn(h, CreateRoundRectRgn(0, 0, W + 1, H + 1, 36, 36), TRUE);
+        ZeroMemory(&g_nid, sizeof(g_nid));
+        g_nid.cbSize = sizeof(g_nid);
+        g_nid.hWnd = h;
+        g_nid.uID = 1;
+        g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        g_nid.uCallbackMessage = WM_APP_TRAY;
+        g_nid.hIcon = LoadIconW(g_hInst, MAKEINTRESOURCE(1));
+        wcscpy(g_nid.szTip, L"OpenCode Wallpaper");
+        Shell_NotifyIconW(NIM_ADD, &g_nid);
         LoadSaved();
         return 0;
 
@@ -783,8 +897,64 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
         return 0;
     }
 
+    case WM_APP_TRAY: {
+        if (lParam == WM_LBUTTONDBLCLK) {
+            ShowWindow(h, SW_RESTORE);
+            SetForegroundWindow(h);
+            return 0;
+        }
+        if (lParam != WM_RBUTTONUP && lParam != WM_CONTEXTMENU) return 0;
+
+        POINT pt;
+        GetCursorPos(&pt);
+        HMENU menu = CreatePopupMenu();
+        AppendMenuW(menu, MF_STRING, ID_TRAY_SHOW, L"Abrir painel");
+        AppendMenuW(menu, MF_STRING, ID_TRAY_PICK, L"Escolher imagem...");
+        AppendMenuW(menu, MF_STRING, ID_TRAY_CLEAR, L"Remover fundo");
+        AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        if (g_historyCount > 0) {
+            for (int i = 0; i < g_historyCount; i++) {
+                const wchar_t *name = wcsrchr(g_history[i], L'\\');
+                name = name ? name + 1 : g_history[i];
+                AppendMenuW(menu, MF_STRING, ID_TRAY_HIST + i, name);
+            }
+            AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        }
+        AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT, L"Sair");
+
+        SetForegroundWindow(h);
+        UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, NULL);
+        DestroyMenu(menu);
+
+        if (cmd == ID_TRAY_SHOW) { ShowWindow(h, SW_RESTORE); SetForegroundWindow(h); }
+        else if (cmd == ID_TRAY_PICK) Pick();
+        else if (cmd == ID_TRAY_CLEAR) Remove();
+        else if (cmd == ID_TRAY_EXIT) PostQuitMessage(0);
+        else if (cmd >= ID_TRAY_HIST && cmd < ID_TRAY_HIST + g_historyCount) {
+            LoadImageFile(g_history[cmd - ID_TRAY_HIST]);
+            SaveFitted();
+            ShowToast(L"Tema atualizado", L"Imagem do histórico aplicada.", 0);
+        }
+        return 0;
+    }
+
+    case WM_TIMER:
+        if (wParam == 2) {
+            if (g_toastEnd && (int)GetTickCount() >= g_toastEnd) { g_toastEnd = 0; KillTimer(h, 2); }
+            RECT tr = ToastRect();
+            InvalidateRect(h, &tr, FALSE);
+        }
+        return 0;
+
     case WM_LBUTTONDOWN: {
         int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
+        if (g_toastEnd && inside(r_toast, x, y)) {
+            g_toastEnd = 0;
+            KillTimer(h, 2);
+            RECT tr = ToastRect();
+            InvalidateRect(h, &tr, FALSE);
+            return 0;
+        }
         int idx = HitTest(x, y);
         if (idx == 0) Pick();
         else if (idx == 1) Apply();
@@ -796,18 +966,23 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
             wsprintfW(statusw_global, L"Modo de ajuste: %s", modes[g_mode]);
             WideCharToMultiByte(CP_UTF8, 0, statusw_global, -1, g_status, 256, NULL, NULL);
             g_statusError = 0;
+            ShowToast(L"Enquadramento", statusw_global, 1);
             InvalidateRect(h, NULL, FALSE);
         }
         else if (idx == 4) {
             g_dark = !g_dark; Refit();
             strcpy(g_status, g_dark ? "Escurecimento ativado para temas escuros." : "Escurecimento desativado.");
-            g_statusError = 0; InvalidateRect(h, NULL, FALSE);
+            g_statusError = 0;
+            ShowToast(L"Tonalidade", g_dark ? L"Imagem escurecida para temas claros." : L"Imagem sem escurecimento.", 1);
+            InvalidateRect(h, NULL, FALSE);
         }
         else if (idx == 5) { g_simulate = !g_simulate; InvalidateRect(h, NULL, FALSE); }
         else if (idx == 6) {
             g_themeDark = !g_themeDark;
             strcpy(g_status, g_themeDark ? "Tema escuro ativado." : "Tema claro ativado.");
-            g_statusError = 0; InvalidateRect(h, NULL, FALSE);
+            g_statusError = 0;
+            ShowToast(L"Tema da interface", g_themeDark ? L"Modo escuro ativado." : L"Modo claro ativado.", 1);
+            InvalidateRect(h, NULL, FALSE);
         }
         else if (idx == 7) ShowWindow(h, SW_MINIMIZE);
         else if (idx == 8) PostQuitMessage(0);
@@ -827,9 +1002,18 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
         if (wParam == VK_ESCAPE) PostQuitMessage(0);
         else if (wParam == VK_RETURN) Apply();
         else if (wParam == 'O' && (GetKeyState(VK_CONTROL) & 0x8000)) Pick();
+        else if (wParam == 'H' && g_historyCount > 0) {
+            static int histCursor = 0;
+            histCursor = (histCursor + 1) % g_historyCount;
+            LoadImageFile(g_history[histCursor]);
+            SaveFitted();
+            ShowToast(L"Histórico", L"Imagem anterior aplicada.", 1);
+        }
         return 0;
 
     case WM_DESTROY:
+        Shell_NotifyIconW(NIM_DELETE, &g_nid);
+        if (g_toastEnd) KillTimer(h, 2);
         if (g_source) GdipDisposeImage(g_source);
         if (g_sourcePixels) CoTaskMemFree(g_sourcePixels);
         if (g_fitted) GdipDisposeImage(g_fitted);
@@ -1205,6 +1389,8 @@ static void ResolveLocations(void) {
     JoinPath(g_stateFile, g_pluginDir, L"wallpaper.txt");
     JoinPath(g_sourceFile, g_pluginDir, L"wallpaper-source.txt");
     JoinPath(g_bundleFile, g_pluginDir, L"dist\\gui-experimental.cjs");
+    JoinPath(g_historyFile, g_pluginDir, L"wallpaper-history.txt");
+    LoadHistory();
 
     /* Compatibilidade: se existir uma instalação antiga, escrever também lá. */
     const wchar_t *legacy = L"D:/Programar/opencode-wallpaper";
