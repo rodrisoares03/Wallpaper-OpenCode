@@ -1196,6 +1196,14 @@ static void AddPluginEntry(const wchar_t *configFile, const wchar_t *pluginDir) 
             memcpy(body, open + 1, blen);
             body[blen] = 0;
 
+            /* normalizar aspas duplas deixadas por versões antigas */
+            int normalized = 0;
+            char *dq;
+            while ((dq = strstr(body, "\"\"")) != NULL) {
+                memmove(dq + 1, dq + 2, strlen(dq + 2) + 1);
+                normalized = 1;
+            }
+
             if (!strstr(body, entry)) {
                 char newBody[16384];
                 if (strstr(body, "opencode-wallpaper")) {
@@ -1224,6 +1232,17 @@ static void AddPluginEntry(const wchar_t *configFile, const wchar_t *pluginDir) 
                     memcpy(out, json, prefix);
                     memcpy(out + prefix, newBody, strlen(newBody));
                     memcpy(out + prefix + strlen(newBody), close, suffix + 1);
+                    FILE *o = _wfopen(configFile, L"wb");
+                    if (o) { fwrite(out, 1, strlen(out), o); fclose(o); }
+                }
+            } else if (normalized) {
+                size_t prefix = (size_t)(open + 1 - json);
+                size_t suffix = strlen(json) - (size_t)(close - json);
+                char out[20000];
+                if (prefix + strlen(body) + suffix + 2 < sizeof(out)) {
+                    memcpy(out, json, prefix);
+                    memcpy(out + prefix, body, strlen(body));
+                    memcpy(out + prefix + strlen(body), close, suffix + 1);
                     FILE *o = _wfopen(configFile, L"wb");
                     if (o) { fwrite(out, 1, strlen(out), o); fclose(o); }
                 }
@@ -1280,24 +1299,33 @@ static void ResolveLocations(void) {
     /* Extrai as dependências para a pasta com nome bonito (nunca ao lado do exe). */
     ExtractEmbedded(g_pluginDir);
 
-    /* Diretório de configuração do OpenCode */
-    wchar_t cfg[MAX_PATH] = L"";
+    /* Registar o plugin em TODOS os locais de configuração possíveis.
+       O OpenCode Desktop usa o ambiente do Windows e nem sempre herda XDG_CONFIG_HOME. */
+    wchar_t dirs[4][MAX_PATH];
+    int dirCount = 0;
     const wchar_t *xdg = _wgetenv(L"XDG_CONFIG_HOME");
-    if (xdg && xdg[0]) JoinPath(cfg, xdg, L"opencode");
-    if (!cfg[0]) {
+    if (xdg && xdg[0]) JoinPath(dirs[dirCount++], xdg, L"opencode");
+    {
         wchar_t home[MAX_PATH];
         GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
-        JoinPath(cfg, home, L".config\\opencode");
+        JoinPath(dirs[dirCount++], home, L".config\\opencode");
     }
-    if (!cfg[0]) {
+    {
         wchar_t appdata[MAX_PATH];
         GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
-        JoinPath(cfg, appdata, L"opencode");
+        JoinPath(dirs[dirCount++], appdata, L"opencode");
     }
-    CreateDirectoryW(cfg, NULL);
-    wchar_t cfgJson[MAX_PATH];
-    JoinPath(cfgJson, cfg, L"opencode.json");
-    AddPluginEntry(cfgJson, alias);
+    {
+        wchar_t localapp[MAX_PATH];
+        GetEnvironmentVariableW(L"LOCALAPPDATA", localapp, MAX_PATH);
+        JoinPath(dirs[dirCount++], localapp, L"opencode");
+    }
+    for (int i = 0; i < dirCount; i++) {
+        CreateDirectoryW(dirs[i], NULL);
+        wchar_t cfgJson[MAX_PATH];
+        JoinPath(cfgJson, dirs[i], L"opencode.json");
+        AddPluginEntry(cfgJson, alias);
+    }
 
     g_installedNow = 1;
 
