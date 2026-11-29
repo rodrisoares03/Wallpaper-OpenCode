@@ -117,8 +117,7 @@ static void ShowToast(const wchar_t *title, const wchar_t *msg, int kind) {
     r_toast.x = W - 400; r_toast.y = H - 190; r_toast.w = 370; r_toast.h = 76;
     if (g_hwnd) {
         SetTimer(g_hwnd, 2, 100, NULL);
-        RECT tr = ToastRect();
-        InvalidateRect(g_hwnd, &tr, FALSE);
+        InvalidateRect(g_hwnd, NULL, FALSE);
     }
 }
 
@@ -788,7 +787,7 @@ static void Paint(HDC hdc) {
     DrawButton(hdc,r_remove,L"Remover",C_SURF,g_hover==2);
 
     /* notificação rica */
-    if (g_toastEnd && (int)GetTickCount() < g_toastEnd && r_toast.w > 0) {
+    if (g_toastEnd && g_toastTitle[0] && (int)GetTickCount() < g_toastEnd && r_toast.w > 0) {
         fillround(g, r_toast.x - 4, r_toast.y - 4, r_toast.w + 8, r_toast.h + 8, 14, (ARGB)0x2A6457E8);
         fillround(g, r_toast.x, r_toast.y, r_toast.w, r_toast.h, 12, (ARGB)0xF41B1F2B);
         drawround(hdc, r_toast.x, r_toast.y, r_toast.w, r_toast.h, 12, rgb(C_ACCENT));
@@ -940,9 +939,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
 
     case WM_TIMER:
         if (wParam == 2) {
-            if (g_toastEnd && (int)GetTickCount() >= g_toastEnd) { g_toastEnd = 0; KillTimer(h, 2); }
-            RECT tr = ToastRect();
-            InvalidateRect(h, &tr, FALSE);
+            if (!g_toastEnd) { KillTimer(h, 2); return 0; }
+            if ((int)GetTickCount() >= g_toastEnd) {
+                g_toastEnd = 0;
+                g_toastTitle[0] = 0;
+                g_toastMsg[0] = 0;
+                KillTimer(h, 2);
+            }
+            InvalidateRect(h, NULL, FALSE);
         }
         return 0;
 
@@ -950,9 +954,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
         int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
         if (g_toastEnd && inside(r_toast, x, y)) {
             g_toastEnd = 0;
+            g_toastTitle[0] = 0;
+            g_toastMsg[0] = 0;
             KillTimer(h, 2);
-            RECT tr = ToastRect();
-            InvalidateRect(h, &tr, FALSE);
+            InvalidateRect(h, NULL, FALSE);
             return 0;
         }
         int idx = HitTest(x, y);
