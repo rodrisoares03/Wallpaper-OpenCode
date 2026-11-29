@@ -31,6 +31,14 @@ URL: https://github.com/rodrisoares03/Wallpaper-OpenCode
 
 4. Faça commit e push.
 
+## Como usar
+
+1. Descarregar **apenas `TrocarFundo.exe`** e executá-lo (ele fica onde foi descarregado).
+2. Escolher a imagem, clicar em **Aplicar fundo**.
+3. O exe pergunta explicitamente: **Deseja reiniciar o OpenCode agora?**
+   - **Sim** → fecha as janelas do OpenCode e abre-o novamente.
+   - **Não** → o utilizador reinicia quando quiser.
+
 ## Como funciona a atualização
 
 No arranque, o exe consulta:

@@ -18,7 +18,10 @@ Como usar
 4. Recarregue o OpenCode uma vez:
    Settings > Extensions > Plugins > Reload no "opencode-wallpaper".
 5. Escolha a imagem (ou arraste para a prévia) e clique em
-   "Aplicar fundo". O fundo muda sozinho em ~2 segundos.
+   "Aplicar fundo".
+6. O programa pergunta claramente se quer reiniciar o OpenCode.
+   Clique em "Sim" para ele fechar e reopen o OpenCode
+   automaticamente, ou "Não" para reiniciar mais tarde.
 
 Ficheiros escritos na pasta Wallpaper OpenCode
 ------------------------------------------------

@@ -432,14 +432,91 @@ static void Pick(void) {
     if (GetOpenFileNameW(&ofn)) LoadImageFile(file);
 }
 
+static DWORD g_restartPids[256];
+static int g_restartCount = 0;
+
+static BOOL CALLBACK CloseOpenCodeWindow(HWND h, LPARAM l) {
+    (void)l;
+    if (!IsWindowVisible(h)) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    for (int i = 0; i < g_restartCount; i++) {
+        if (g_restartPids[i] == pid) { PostMessageW(h, WM_CLOSE, 0, 0); return TRUE; }
+    }
+    return TRUE;
+}
+
+static void RestartOpenCode(void) {
+    wchar_t exePath[MAX_PATH] = L"";
+    g_restartCount = 0;
+
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+        PROCESSENTRY32W pe;
+        pe.dwSize = sizeof(pe);
+        if (Process32FirstW(snap, &pe)) {
+            do {
+                if (!wcsstr(pe.szExeFile, L"opencode")) continue;
+                if (g_restartCount < 256) g_restartPids[g_restartCount++] = pe.th32ProcessID;
+                if (!exePath[0]) {
+                    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+                    if (h) {
+                        DWORD len = MAX_PATH;
+                        if (!QueryFullProcessImageNameW(h, 0, exePath, &len)) exePath[0] = 0;
+                        CloseHandle(h);
+                    }
+                }
+            } while (Process32NextW(snap, &pe));
+        }
+        CloseHandle(snap);
+    }
+
+    if (!exePath[0]) {
+        MessageBoxW(g_hwnd, L"Não foi possível localizar o executável do OpenCode.\nReinicie o OpenCode manualmente.",
+                    L"Reiniciar OpenCode", MB_OK | MB_ICONWARNING);
+        return;
+    }
+
+    EnumWindows(CloseOpenCodeWindow, 0);
+    for (int i = 0; i < 8; i++) {
+        int alive = 0;
+        for (int j = 0; j < g_restartCount; j++) {
+            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, g_restartPids[j]);
+            if (h) {
+                DWORD code = 0;
+                if (GetExitCodeProcess(h, &code) && code == STILL_ACTIVE) alive = 1;
+                CloseHandle(h);
+            }
+        }
+        if (!alive) break;
+        Sleep(400);
+    }
+    for (int j = 0; j < g_restartCount; j++) {
+        HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, g_restartPids[j]);
+        if (h) { TerminateProcess(h, 0); CloseHandle(h); }
+    }
+
+    wchar_t dir[MAX_PATH];
+    wcsncpy(dir, exePath, MAX_PATH - 1); dir[MAX_PATH - 1] = 0;
+    wchar_t *s = wcsrchr(dir, L'\\');
+    if (s) *s = 0;
+    ShellExecuteW(NULL, L"open", exePath, NULL, dir, SW_SHOWNORMAL);
+}
+
 static void Apply(void) {
     if (!g_fitted) {
         strcpy(g_status, "Escolha uma imagem antes de aplicar.");
         g_statusError = 1;
     } else {
         SaveFitted();
-        strcpy(g_status, "Aplicado! O OpenCode atualiza em cerca de 2 segundos.");
+        strcpy(g_status, "Fundo aplicado. Reinicie o OpenCode para ver o resultado.");
         g_statusError = 0;
+        InvalidateRect(g_hwnd, NULL, FALSE);
+
+        int answer = MessageBoxW(g_hwnd,
+            L"Fundo alterado com sucesso.\n\nPara garantir que o OpenCode mostra a nova imagem, reinicie a aplicação.\n\nDeseja reiniciar o OpenCode agora?",
+            L"Fundo alterado", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON1);
+        if (answer == IDYES) RestartOpenCode();
     }
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
