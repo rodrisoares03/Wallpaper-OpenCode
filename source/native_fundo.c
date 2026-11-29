@@ -21,6 +21,7 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 #include <math.h>
 
 #pragma comment(lib, "gdiplus.lib")
@@ -456,30 +457,42 @@ static BOOL CALLBACK CloseOpenCodeWindow(HWND h, LPARAM l) {
     return TRUE;
 }
 
+static BOOL IsDesktopOpenCode(DWORD pid, wchar_t *pathOut) {
+    HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hp) return FALSE;
+    DWORD len = MAX_PATH;
+    wchar_t path[MAX_PATH] = L"";
+    BOOL ok = QueryFullProcessImageNameW(hp, 0, path, &len);
+    CloseHandle(hp);
+    if (!ok || !path[0]) return FALSE;
+
+    wchar_t lower[MAX_PATH];
+    wcsncpy(lower, path, MAX_PATH - 1); lower[MAX_PATH - 1] = 0;
+    CharLowerW(lower);
+
+    // Apenas o OpenCode Desktop (OpenCode.exe), nunca opencode-cli.exe / opencode-pty.exe.
+    if (!wcsstr(lower, L"\\opencode.exe")) return FALSE;
+    if (wcsstr(lower, L"\\cli\\") || wcsstr(lower, L"opencode-cli")) return FALSE;
+
+    if (pathOut) {
+        wcsncpy(pathOut, path, MAX_PATH - 1);
+        pathOut[MAX_PATH - 1] = 0;
+    }
+    return TRUE;
+}
+
 static BOOL CALLBACK GatherOpenCodeWindow(HWND h, LPARAM l) {
     (void)l;
     if (!IsWindowVisible(h)) return TRUE;
-    wchar_t title[512];
-    if (GetWindowTextW(h, title, 512) == 0) return TRUE;
-    wchar_t lower[512];
-    wcsncpy(lower, title, 511); lower[511] = 0;
-    CharLowerW(lower);
-    if (!wcsstr(lower, L"opencode")) return TRUE;
-
     DWORD pid = 0;
     GetWindowThreadProcessId(h, &pid);
+    if (!IsDesktopOpenCode(pid, NULL)) return TRUE;
+
     int known = 0;
     for (int i = 0; i < g_restartCount; i++) if (g_restartPids[i] == pid) { known = 1; break; }
     if (!known && g_restartCount < 256) g_restartPids[g_restartCount++] = pid;
 
-    if (!g_restartExe[0]) {
-        HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-        if (hp) {
-            DWORD len = MAX_PATH;
-            if (!QueryFullProcessImageNameW(hp, 0, g_restartExe, &len)) g_restartExe[0] = 0;
-            CloseHandle(hp);
-        }
-    }
+    if (!g_restartExe[0]) IsDesktopOpenCode(pid, g_restartExe);
     return TRUE;
 }
 
@@ -489,6 +502,23 @@ static void RestartOpenCode(void) {
     g_restartExe[0] = 0;
 
     EnumWindows(GatherOpenCodeWindow, 0);
+
+    /* fallback: processo OpenCode.exe mesmo sem janela visível */
+    if (!g_restartExe[0]) {
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap != INVALID_HANDLE_VALUE) {
+            PROCESSENTRY32W pe;
+            pe.dwSize = sizeof(pe);
+            if (Process32FirstW(snap, &pe)) {
+                do {
+                    if (_wcsicmp(pe.szExeFile, L"OpenCode.exe") == 0 &&
+                        IsDesktopOpenCode(pe.th32ProcessID, g_restartExe)) break;
+                } while (Process32NextW(snap, &pe));
+            }
+            CloseHandle(snap);
+        }
+    }
+
     wcsncpy(exePath, g_restartExe, MAX_PATH - 1);
     exePath[MAX_PATH - 1] = 0;
 
