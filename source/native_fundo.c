@@ -18,6 +18,7 @@
 #include <tlhelp32.h>
 #include <wininet.h>
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -64,6 +65,7 @@ static ULONG_PTR g_gdi;
 static int g_themeDark = 0;
 static GpImage *g_source = NULL;
 static GpImage *g_fitted = NULL;
+static GpImage *g_logo = NULL;
 static BYTE *g_sourcePixels = NULL;
 static int g_sw = 1920, g_sh = 1080;
 static int g_mode = 0;      /* 0 cobrir, 1 ajustar, 2 esticar */
@@ -76,6 +78,8 @@ static wchar_t g_fitFile[MAX_PATH];
 static wchar_t g_stateFile[MAX_PATH];
 static wchar_t g_sourceFile[MAX_PATH];
 static wchar_t g_bundleFile[MAX_PATH];
+static wchar_t g_legacyStateFile[MAX_PATH] = L"";
+static wchar_t g_legacyFitFile[MAX_PATH] = L"";
 static int g_installedNow = 0;
 static char g_status[256] = "Pronto. Escolha uma imagem.";
 static int g_statusError = 0;
@@ -242,6 +246,11 @@ static void SaveFitted(void) {
     forward[MAX_PATH - 1] = 0;
     ToForward(forward);
     WriteUtf8File(g_stateFile, forward);
+
+    if (g_legacyStateFile[0]) {
+        CopyOne(g_fitFile, g_legacyFitFile);
+        WriteUtf8File(g_legacyStateFile, forward);
+    }
 }
 
 static void Refit(void) {
@@ -434,6 +443,7 @@ static void Pick(void) {
 
 static DWORD g_restartPids[256];
 static int g_restartCount = 0;
+static wchar_t g_restartExe[MAX_PATH] = L"";
 
 static BOOL CALLBACK CloseOpenCodeWindow(HWND h, LPARAM l) {
     (void)l;
@@ -446,30 +456,41 @@ static BOOL CALLBACK CloseOpenCodeWindow(HWND h, LPARAM l) {
     return TRUE;
 }
 
+static BOOL CALLBACK GatherOpenCodeWindow(HWND h, LPARAM l) {
+    (void)l;
+    if (!IsWindowVisible(h)) return TRUE;
+    wchar_t title[512];
+    if (GetWindowTextW(h, title, 512) == 0) return TRUE;
+    wchar_t lower[512];
+    wcsncpy(lower, title, 511); lower[511] = 0;
+    CharLowerW(lower);
+    if (!wcsstr(lower, L"opencode")) return TRUE;
+
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    int known = 0;
+    for (int i = 0; i < g_restartCount; i++) if (g_restartPids[i] == pid) { known = 1; break; }
+    if (!known && g_restartCount < 256) g_restartPids[g_restartCount++] = pid;
+
+    if (!g_restartExe[0]) {
+        HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (hp) {
+            DWORD len = MAX_PATH;
+            if (!QueryFullProcessImageNameW(hp, 0, g_restartExe, &len)) g_restartExe[0] = 0;
+            CloseHandle(hp);
+        }
+    }
+    return TRUE;
+}
+
 static void RestartOpenCode(void) {
     wchar_t exePath[MAX_PATH] = L"";
     g_restartCount = 0;
+    g_restartExe[0] = 0;
 
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap != INVALID_HANDLE_VALUE) {
-        PROCESSENTRY32W pe;
-        pe.dwSize = sizeof(pe);
-        if (Process32FirstW(snap, &pe)) {
-            do {
-                if (!wcsstr(pe.szExeFile, L"opencode")) continue;
-                if (g_restartCount < 256) g_restartPids[g_restartCount++] = pe.th32ProcessID;
-                if (!exePath[0]) {
-                    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
-                    if (h) {
-                        DWORD len = MAX_PATH;
-                        if (!QueryFullProcessImageNameW(h, 0, exePath, &len)) exePath[0] = 0;
-                        CloseHandle(h);
-                    }
-                }
-            } while (Process32NextW(snap, &pe));
-        }
-        CloseHandle(snap);
-    }
+    EnumWindows(GatherOpenCodeWindow, 0);
+    wcsncpy(exePath, g_restartExe, MAX_PATH - 1);
+    exePath[MAX_PATH - 1] = 0;
 
     if (!exePath[0]) {
         MessageBoxW(g_hwnd, L"Não foi possível localizar o executável do OpenCode.\nReinicie o OpenCode manualmente.",
@@ -494,6 +515,21 @@ static void RestartOpenCode(void) {
     for (int j = 0; j < g_restartCount; j++) {
         HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, g_restartPids[j]);
         if (h) { TerminateProcess(h, 0); CloseHandle(h); }
+    }
+
+    /* garantir que processos auxiliares (cli/pty) também encerram */
+    HANDLE snap2 = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap2 != INVALID_HANDLE_VALUE) {
+        PROCESSENTRY32W pe;
+        pe.dwSize = sizeof(pe);
+        if (Process32FirstW(snap2, &pe)) {
+            do {
+                if (!wcsstr(pe.szExeFile, L"opencode")) continue;
+                HANDLE hp = OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID);
+                if (hp) { TerminateProcess(hp, 0); CloseHandle(hp); }
+            } while (Process32NextW(snap2, &pe));
+        }
+        CloseHandle(snap2);
     }
 
     wchar_t dir[MAX_PATH];
@@ -528,6 +564,10 @@ static void Remove(void) {
     DeleteFileW(g_fitFile);
     WriteUtf8File(g_stateFile, L"");
     WriteUtf8File(g_sourceFile, L"");
+    if (g_legacyStateFile[0]) {
+        DeleteFileW(g_legacyFitFile);
+        WriteUtf8File(g_legacyStateFile, L"");
+    }
     g_sourcePath[0] = 0;
     strcpy(g_status, "Fundo removido.");
     g_statusError = 0;
@@ -600,16 +640,19 @@ static void DrawPreview(HDC hdc, GpGraphics *g) {
 
     } else {
         /* placeholder */
-        HPEN pen = CreatePen(PS_SOLID, 2, rgb(0x606680));
-        HPEN oldp = (HPEN)SelectObject(hdc, pen);
         int cx = r_preview.x + r_preview.w / 2, cy = r_preview.y + r_preview.h / 2 - 12;
-        Rectangle(hdc, cx - 30, cy - 22, cx + 30, cy + 22);
-        Ellipse(hdc, cx - 14, cy - 12, cx - 2, cy);
-        MoveToEx(hdc, cx - 28, cy + 18, NULL); LineTo(hdc, cx - 8, cy - 4);
-        MoveToEx(hdc, cx - 8, cy - 4, NULL); LineTo(hdc, cx + 5, cy + 9);
-        MoveToEx(hdc, cx + 5, cy + 9, NULL); LineTo(hdc, cx + 27, cy + 18);
-        SelectObject(hdc, oldp);
-        DeleteObject(pen);
+        if (g_logo) GdipDrawImageRectI(g, g_logo, cx - 40, cy - 44, 80, 80);
+        else {
+            HPEN pen = CreatePen(PS_SOLID, 2, rgb(0x606680));
+            HPEN oldp = (HPEN)SelectObject(hdc, pen);
+            Rectangle(hdc, cx - 30, cy - 22, cx + 30, cy + 22);
+            Ellipse(hdc, cx - 14, cy - 12, cx - 2, cy);
+            MoveToEx(hdc, cx - 28, cy + 18, NULL); LineTo(hdc, cx - 8, cy - 4);
+            MoveToEx(hdc, cx - 8, cy - 4, NULL); LineTo(hdc, cx + 5, cy + 9);
+            MoveToEx(hdc, cx + 5, cy + 9, NULL); LineTo(hdc, cx + 27, cy + 18);
+            SelectObject(hdc, oldp);
+            DeleteObject(pen);
+        }
         text(hdc, L"Arraste uma imagem aqui", cx - 150, cy + 42, 300, 22, hFontBold, C_TEXT, DT_CENTER | DT_SINGLELINE);
         text(hdc, L"ou clique para escolher  -  Ctrl+O", cx - 180, cy + 66, 360, 20, hFontSmall, C_MUTED, DT_CENTER | DT_SINGLELINE);
     }
@@ -670,8 +713,8 @@ static void Paint(HDC hdc) {
     GdipCreateSolidFill(topSurface,&b); GdipFillRectangleI(g,b,0,0,W,62); GdipDeleteBrush(b);
     HPEN line=CreatePen(PS_SOLID,1,rgb(C_BORDER)), old=(HPEN)SelectObject(hdc,line);
     MoveToEx(hdc,0,61,NULL); LineTo(hdc,W,61); SelectObject(hdc,old); DeleteObject(line);
-    fillround(g,24,15,32,32,10,(ARGB)0xFF6457E8);
-    text(hdc,L"W",24,15,32,32,hFontBold,0xFFFFFF,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+    if (g_logo) GdipDrawImageRectI(g, g_logo, 24, 15, 32, 32);
+    else { fillround(g,24,15,32,32,10,(ARGB)0xFF6457E8); text(hdc,L"W",24,15,32,32,hFontBold,0xFFFFFF,DT_CENTER|DT_SINGLELINE|DT_VCENTER); }
     text(hdc,L"WALLPAPER STUDIO",70,12,250,22,hFontBold,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
     text(hdc,L"OPENCODE  /  PERSONALIZAÇÃO",70,34,280,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
     wchar_t res[64]; wsprintfW(res,L"%d × %d",g_sw,g_sh);
@@ -881,6 +924,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
         if (g_source) GdipDisposeImage(g_source);
         if (g_sourcePixels) CoTaskMemFree(g_sourcePixels);
         if (g_fitted) GdipDisposeImage(g_fitted);
+        if (g_logo) GdipDisposeImage(g_logo);
         GdiplusShutdown(g_gdi);
         PostQuitMessage(0);
         return 0;
@@ -932,6 +976,10 @@ static void ExtractEmbedded(const wchar_t *installDir) {
     if (!FileExistsW(p)) ExtractResource(L"SHARPYUV_DLL", p);
     JoinPath(p, installDir, L"LEIA-ME.txt");
     if (!FileExistsW(p)) ExtractResource(L"GUIDE_TXT", p);
+    JoinPath(p, installDir, L"logo.png");
+    if (!FileExistsW(p)) ExtractResource(L"LOGO_PNG", p);
+    JoinPath(p, installDir, L"package.json");
+    if (!FileExistsW(p)) ExtractResource(L"PACKAGE_JSON", p);
 
     wchar_t dist[MAX_PATH];
     JoinPath(dist, installDir, L"dist");
@@ -1064,6 +1112,25 @@ static int DirExistsW(const wchar_t *p) {
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+/* O OpenCode não consegue carregar plugins de caminhos com espaços.
+   Criamos uma junção sem espaços que aponta para a pasta "Wallpaper OpenCode". */
+static void EnsureAlias(const wchar_t *alias, const wchar_t *target) {
+    if (DirExistsW(alias)) return;
+    wchar_t cmdline[2048];
+    _snwprintf(cmdline, 2047, L"cmd.exe /c mklink /J \"%s\" \"%s\"", alias, target);
+    cmdline[2047] = 0;
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof(si));
+    ZeroMemory(&pi, sizeof(pi));
+    si.cb = sizeof(si);
+    if (CreateProcessW(NULL, cmdline, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 5000);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+}
+
 static void AddPluginEntry(const wchar_t *configFile, const wchar_t *pluginDir) {
     char json[16384];
     size_t n = 0;
@@ -1080,26 +1147,52 @@ static void AddPluginEntry(const wchar_t *configFile, const wchar_t *pluginDir) 
     if (m <= 0) return;
     entry[m] = 0;
 
-    /* Já registado: atualizar o caminho para a nova pasta de dados. */
-    char *key = strstr(json, "opencode-wallpaper");
-    if (key) {
-        char *start = key;
-        while (start > json && *start != '"') start--;
-        char *end = strchr(start + 1, '"');
-        if (*start == '"' && end && end > start + 1) {
-            size_t prefix = (size_t)(start + 1 - json);
-            size_t oldLen = (size_t)(end - start - 1);
-            size_t newLen = strlen(entry);
-            char out[20000];
-            if (prefix + newLen + (strlen(json) - prefix - oldLen) + 2 < sizeof(out)) {
-                memcpy(out, json, prefix);
-                memcpy(out + prefix, entry, newLen);
-                memcpy(out + prefix + newLen, end, strlen(json) - prefix - oldLen + 1);
-                FILE *o = _wfopen(configFile, L"wb");
-                if (o) { fwrite(out, 1, strlen(out), o); fclose(o); }
+    /* Já existe um array "plugins"? Atualizamos esse array em vez de criar outro. */
+    char *pkey = strstr(json, "\"plugins\"");
+    if (pkey) {
+        char *open = strchr(pkey, '[');
+        char *close = open ? strchr(open, ']') : NULL;
+        if (open && close && close > open) {
+            char body[16384];
+            size_t blen = (size_t)(close - open - 1);
+            if (blen >= sizeof(body)) blen = sizeof(body) - 1;
+            memcpy(body, open + 1, blen);
+            body[blen] = 0;
+
+            if (!strstr(body, entry)) {
+                char newBody[16384];
+                if (strstr(body, "opencode-wallpaper")) {
+                    /* substituir o valor antigo do plugin */
+                    char *k = strstr(body, "opencode-wallpaper");
+                    char *st = k;
+                    while (st > body && *st != '"') st--;
+                    char *en = strchr(st + 1, '"');
+                    if (*st == '"' && en && en > st + 1) {
+                        _snprintf(newBody, sizeof(newBody) - 1, "%.*s\"%s\"%s",
+                                  (int)(st + 1 - body), body, entry, en);
+                        newBody[sizeof(newBody) - 1] = 0;
+                    } else return;
+                } else {
+                    int emptyBody = 1;
+                    for (char *q = body; *q; q++) if (!isspace((unsigned char)*q)) { emptyBody = 0; break; }
+                    if (emptyBody) _snprintf(newBody, sizeof(newBody) - 1, "\"%s\"", entry);
+                    else _snprintf(newBody, sizeof(newBody) - 1, "%s, \"%s\"", body, entry);
+                    newBody[sizeof(newBody) - 1] = 0;
+                }
+
+                size_t prefix = (size_t)(open + 1 - json);
+                size_t suffix = strlen(json) - (size_t)(close - json);
+                char out[20000];
+                if (prefix + strlen(newBody) + suffix + 2 < sizeof(out)) {
+                    memcpy(out, json, prefix);
+                    memcpy(out + prefix, newBody, strlen(newBody));
+                    memcpy(out + prefix + strlen(newBody), close, suffix + 1);
+                    FILE *o = _wfopen(configFile, L"wb");
+                    if (o) { fwrite(out, 1, strlen(out), o); fclose(o); }
+                }
             }
+            return;
         }
-        return;
     }
 
     char addition[MAX_PATH * 2 + 64];
@@ -1142,7 +1235,12 @@ static void ResolveLocations(void) {
     JoinPath(g_pluginDir, local, L"Wallpaper OpenCode");
     CreateDirectoryW(g_pluginDir, NULL);
 
-    /* Extrai as dependências para essa pasta (nunca ao lado do exe). */
+    /* Alias sem espaços para o OpenCode conseguir carregar o plugin. */
+    wchar_t alias[MAX_PATH];
+    JoinPath(alias, local, L"WallpaperOpenCode");
+    EnsureAlias(alias, g_pluginDir);
+
+    /* Extrai as dependências para a pasta com nome bonito (nunca ao lado do exe). */
     ExtractEmbedded(g_pluginDir);
 
     /* Diretório de configuração do OpenCode */
@@ -1162,7 +1260,7 @@ static void ResolveLocations(void) {
     CreateDirectoryW(cfg, NULL);
     wchar_t cfgJson[MAX_PATH];
     JoinPath(cfgJson, cfg, L"opencode.json");
-    AddPluginEntry(cfgJson, g_pluginDir);
+    AddPluginEntry(cfgJson, alias);
 
     g_installedNow = 1;
 
@@ -1170,6 +1268,16 @@ static void ResolveLocations(void) {
     JoinPath(g_stateFile, g_pluginDir, L"wallpaper.txt");
     JoinPath(g_sourceFile, g_pluginDir, L"wallpaper-source.txt");
     JoinPath(g_bundleFile, g_pluginDir, L"dist\\gui-experimental.cjs");
+
+    /* Compatibilidade: se existir uma instalação antiga, escrever também lá. */
+    const wchar_t *legacy = L"D:/Programar/opencode-wallpaper";
+    wchar_t legacyDir[MAX_PATH];
+    wcsncpy(legacyDir, legacy, MAX_PATH - 1);
+    legacyDir[MAX_PATH - 1] = 0;
+    if (DirExistsW(legacyDir)) {
+        JoinPath(g_legacyFitFile, legacyDir, L"wallpaper-fit.png");
+        JoinPath(g_legacyStateFile, legacyDir, L"wallpaper.txt");
+    }
 }
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmd, int show) {
@@ -1198,6 +1306,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmd, int show) {
     input.SuppressExternalCodecs = FALSE;
     GdiplusStartup(&g_gdi, &input, NULL);
 
+    wchar_t logoPath[MAX_PATH];
+    JoinPath(logoPath, g_pluginDir, L"logo.png");
+    if (FileExistsW(logoPath)) GdipLoadImageFromFile(logoPath, &g_logo);
+
     hFontSmall  = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
     hFontTiny   = CreateFontW(-11, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
     hFontBold   = CreateFontW(-15, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
@@ -1213,12 +1325,19 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmd, int show) {
     wc.lpszClassName = L"WallpaperStudioC";
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+    wc.hIcon = LoadIconW(hInst, MAKEINTRESOURCE(1));
     RegisterClassW(&wc);
 
     g_hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_COMPOSITED, L"WallpaperStudioC",
         L"OpenCode - Estudio de Fundo", WS_POPUP | WS_VISIBLE,
         (GetSystemMetrics(SM_CXSCREEN) - W) / 2, (GetSystemMetrics(SM_CYSCREEN) - H) / 2,
         W, H, NULL, NULL, hInst, NULL);
+
+    /* Icone na janela e na barra de tarefas */
+    if (wc.hIcon) {
+        SendMessageW(g_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)wc.hIcon);
+        SendMessageW(g_hwnd, WM_SETICON, ICON_BIG, (LPARAM)wc.hIcon);
+    }
 
     MSG msg;
     while (GetMessage(&msg, NULL, 0, 0)) {

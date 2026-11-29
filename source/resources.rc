@@ -1,5 +1,8 @@
 #include <windows.h>
 
+1             ICON   "vendor/app.ico"
+LOGO_PNG      RCDATA "vendor/logo.png"
+PACKAGE_JSON  RCDATA "vendor/install-package.json"
 BUNDLE_JS     RCDATA "dist/gui-experimental.cjs"
 WEBP_DLL      RCDATA "vendor/libwebp.dll"
 SHARPYUV_DLL  RCDATA "vendor/libsharpyuv.dll"
