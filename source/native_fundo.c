@@ -449,147 +449,19 @@ static void Pick(void) {
     if (GetOpenFileNameW(&ofn)) LoadImageFile(file);
 }
 
-static DWORD g_restartPids[256];
-static int g_restartCount = 0;
-static wchar_t g_restartExe[MAX_PATH] = L"";
-
-static BOOL CALLBACK CloseOpenCodeWindow(HWND h, LPARAM l) {
-    (void)l;
-    if (!IsWindowVisible(h)) return TRUE;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(h, &pid);
-    for (int i = 0; i < g_restartCount; i++) {
-        if (g_restartPids[i] == pid) { PostMessageW(h, WM_CLOSE, 0, 0); return TRUE; }
-    }
-    return TRUE;
-}
-
-static BOOL IsDesktopOpenCode(DWORD pid, wchar_t *pathOut) {
-    HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!hp) return FALSE;
-    DWORD len = MAX_PATH;
-    wchar_t path[MAX_PATH] = L"";
-    BOOL ok = QueryFullProcessImageNameW(hp, 0, path, &len);
-    CloseHandle(hp);
-    if (!ok || !path[0]) return FALSE;
-
-    wchar_t lower[MAX_PATH];
-    wcsncpy(lower, path, MAX_PATH - 1); lower[MAX_PATH - 1] = 0;
-    CharLowerW(lower);
-
-    // Apenas o OpenCode Desktop (OpenCode.exe), nunca opencode-cli.exe / opencode-pty.exe.
-    if (!wcsstr(lower, L"\\opencode.exe")) return FALSE;
-    if (wcsstr(lower, L"\\cli\\") || wcsstr(lower, L"opencode-cli")) return FALSE;
-
-    if (pathOut) {
-        wcsncpy(pathOut, path, MAX_PATH - 1);
-        pathOut[MAX_PATH - 1] = 0;
-    }
-    return TRUE;
-}
-
-static BOOL CALLBACK GatherOpenCodeWindow(HWND h, LPARAM l) {
-    (void)l;
-    if (!IsWindowVisible(h)) return TRUE;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(h, &pid);
-    if (!IsDesktopOpenCode(pid, NULL)) return TRUE;
-
-    int known = 0;
-    for (int i = 0; i < g_restartCount; i++) if (g_restartPids[i] == pid) { known = 1; break; }
-    if (!known && g_restartCount < 256) g_restartPids[g_restartCount++] = pid;
-
-    if (!g_restartExe[0]) IsDesktopOpenCode(pid, g_restartExe);
-    return TRUE;
-}
-
-static void RestartOpenCode(void) {
-    wchar_t exePath[MAX_PATH] = L"";
-    g_restartCount = 0;
-    g_restartExe[0] = 0;
-
-    EnumWindows(GatherOpenCodeWindow, 0);
-
-    /* fallback: processo OpenCode.exe mesmo sem janela visível */
-    if (!g_restartExe[0]) {
-        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if (snap != INVALID_HANDLE_VALUE) {
-            PROCESSENTRY32W pe;
-            pe.dwSize = sizeof(pe);
-            if (Process32FirstW(snap, &pe)) {
-                do {
-                    if (_wcsicmp(pe.szExeFile, L"OpenCode.exe") == 0 &&
-                        IsDesktopOpenCode(pe.th32ProcessID, g_restartExe)) break;
-                } while (Process32NextW(snap, &pe));
-            }
-            CloseHandle(snap);
-        }
-    }
-
-    wcsncpy(exePath, g_restartExe, MAX_PATH - 1);
-    exePath[MAX_PATH - 1] = 0;
-
-    if (!exePath[0]) {
-        MessageBoxW(g_hwnd, L"Não foi possível localizar o executável do OpenCode.\nReinicie o OpenCode manualmente.",
-                    L"Reiniciar OpenCode", MB_OK | MB_ICONWARNING);
-        return;
-    }
-
-    EnumWindows(CloseOpenCodeWindow, 0);
-    for (int i = 0; i < 8; i++) {
-        int alive = 0;
-        for (int j = 0; j < g_restartCount; j++) {
-            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, g_restartPids[j]);
-            if (h) {
-                DWORD code = 0;
-                if (GetExitCodeProcess(h, &code) && code == STILL_ACTIVE) alive = 1;
-                CloseHandle(h);
-            }
-        }
-        if (!alive) break;
-        Sleep(400);
-    }
-    for (int j = 0; j < g_restartCount; j++) {
-        HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, g_restartPids[j]);
-        if (h) { TerminateProcess(h, 0); CloseHandle(h); }
-    }
-
-    /* garantir que processos auxiliares (cli/pty) também encerram */
-    HANDLE snap2 = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap2 != INVALID_HANDLE_VALUE) {
-        PROCESSENTRY32W pe;
-        pe.dwSize = sizeof(pe);
-        if (Process32FirstW(snap2, &pe)) {
-            do {
-                if (!wcsstr(pe.szExeFile, L"opencode")) continue;
-                HANDLE hp = OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID);
-                if (hp) { TerminateProcess(hp, 0); CloseHandle(hp); }
-            } while (Process32NextW(snap2, &pe));
-        }
-        CloseHandle(snap2);
-    }
-
-    wchar_t dir[MAX_PATH];
-    wcsncpy(dir, exePath, MAX_PATH - 1); dir[MAX_PATH - 1] = 0;
-    wchar_t *s = wcsrchr(dir, L'\\');
-    if (s) *s = 0;
-    ShellExecuteW(NULL, L"open", exePath, NULL, dir, SW_SHOWNORMAL);
-}
-
 static void Apply(void) {
     if (!g_fitted) {
         strcpy(g_status, "Escolha uma imagem antes de aplicar.");
         g_statusError = 1;
     } else {
         SaveFitted();
-        strcpy(g_status, "Fundo aplicado. Reinicie o OpenCode para ver o resultado.");
+        strcpy(g_status, "Fundo aplicado. O OpenCode atualiza sozinho em segundos.");
         g_statusError = 0;
         InvalidateRect(g_hwnd, NULL, FALSE);
 
-        int answer = MessageBoxW(g_hwnd,
-            L"Fundo alterado com sucesso.\n\nPara garantir que o OpenCode mostra a nova imagem, reinicie a aplicação.\n\nDeseja reiniciar o OpenCode agora?",
-            L"Fundo alterado", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON1);
-        if (answer == IDYES) RestartOpenCode();
+        MessageBoxW(g_hwnd,
+            L"Fundo alterado com sucesso!\n\nO OpenCode aplica a nova imagem automaticamente, sem precisar de reiniciar.",
+            L"Fundo alterado", MB_OK | MB_ICONINFORMATION);
     }
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
