@@ -39,6 +39,17 @@ URL: https://github.com/rodrisoares03/Wallpaper-OpenCode
 2. Escolher a imagem, clicar em **Aplicar fundo**.
 3. O exe mostra apenas uma confirmação: **Fundo alterado com sucesso**. Não é preciso reiniciar — o OpenCode aplica a imagem sozinho em segundos.
 
+## Funções da app
+
+- Pré-visualização em tempo real com simulação da interface do OpenCode
+- Modos de enquadramento: PREENCHER / AJUSTAR / ESTICAR
+- Escurecimento da imagem e tema claro/escuro (segue o Windows)
+- Notificações ricas com ícone, título, mensagem e barra de tempo
+- Ícone na bandeja com menu e histórico de imagens recentes
+- Histórico das últimas 8 imagens (`wallpaper-history.txt`) + atalho `H`
+- **Slideshow**: troca automática a cada 10 s (botão *SLIDESHOW* ou tecla `S`)
+- **Animações**: ficheiros GIF / WebP animados são usados tal qual e rodam como fundo
+
 ## Como funciona a atualização
 
 No arranque, o exe consulta:

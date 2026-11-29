@@ -81,6 +81,11 @@ static wchar_t g_stateFile[MAX_PATH];
 static wchar_t g_sourceFile[MAX_PATH];
 static wchar_t g_bundleFile[MAX_PATH];
 static wchar_t g_historyFile[MAX_PATH] = L"";
+static wchar_t g_animFile[MAX_PATH] = L"";
+static int g_animated = 0;
+static int g_slideshow = 0;
+static int g_slideTick = 0;
+static const int SLIDE_SECONDS = 10;
 static wchar_t g_history[8][MAX_PATH];
 static int g_historyCount = 0;
 static HINSTANCE g_hInst = NULL;
@@ -108,6 +113,8 @@ static RECT ToastRect(void) {
     RECT rc = {r_toast.x, r_toast.y, r_toast.x + r_toast.w, r_toast.y + r_toast.h};
     return rc;
 }
+
+static int FileExistsW(const wchar_t *p);
 
 static void ShowToast(const wchar_t *title, const wchar_t *msg, int kind) {
     wcsncpy(g_toastTitle, title, 127); g_toastTitle[127] = 0;
@@ -173,6 +180,7 @@ static RectI r_remove  = {1042, 680, 100, 48};
 static RectI r_mode    = {850, 200, 290, 66};
 static RectI r_toggle  = {850, 320, 290, 50};
 static RectI r_sim     = {850, 405, 290, 50};
+static RectI r_slides  = {850, 580, 290, 42};
 static RectI r_theme   = {1004, 8, 48, 44};
 static RectI r_min     = {1082, 8, 40, 40};
 static RectI r_close   = {1128, 8, 40, 40};
@@ -321,22 +329,25 @@ static int CopyOne(const wchar_t *from, const wchar_t *to) {
 }
 
 static void SaveFitted(void) {
-    /* JPEG em vez de PNG: ficheiro muito menor, atualização do fundo mais rápida. */
-    GdipSaveImageToFile(g_fitted, g_fitFile, &CLSID_JPEG, NULL);
+    wchar_t chosen[MAX_PATH];
+
+    if (g_animated && g_sourcePath[0] && FileExistsW(g_sourcePath)) {
+        /* GIF / WebP animados são copiados tal qual: o CSS do browser anima-os. */
+        CopyOne(g_sourcePath, g_animFile);
+        wcsncpy(chosen, g_animFile, MAX_PATH - 1);
+    } else {
+        /* JPEG em vez de PNG: ficheiro muito menor, atualização mais rápida. */
+        if (g_fitted) GdipSaveImageToFile(g_fitted, g_fitFile, &CLSID_JPEG, NULL);
+        wcsncpy(chosen, g_fitFile, MAX_PATH - 1);
+    }
+    chosen[MAX_PATH - 1] = 0;
+
     wchar_t forward[MAX_PATH];
-    wcsncpy(forward, g_fitFile, MAX_PATH - 1);
+    wcsncpy(forward, chosen, MAX_PATH - 1);
     forward[MAX_PATH - 1] = 0;
     ToForward(forward);
     WriteUtf8File(g_stateFile, forward);
-
-    if (g_legacyStateFile[0]) {
-        CopyOne(g_fitFile, g_legacyFitFile);
-        wchar_t legacyForward[MAX_PATH];
-        wcsncpy(legacyForward, g_legacyFitFile, MAX_PATH - 1);
-        legacyForward[MAX_PATH - 1] = 0;
-        ToForward(legacyForward);
-        WriteUtf8File(g_legacyStateFile, legacyForward);
-    }
+    if (g_legacyStateFile[0]) WriteUtf8File(g_legacyStateFile, forward);
 }
 
 static void Refit(void) {
@@ -507,12 +518,20 @@ static void LoadImageFile(const wchar_t *path) {
     g_source = img;
     wcsncpy(g_sourcePath, path, MAX_PATH - 1);
     g_sourcePath[MAX_PATH - 1] = 0;
+
+    g_animated = ext && (_wcsicmp(ext, L".gif") == 0 || _wcsicmp(ext, L".webp") == 0);
+    if (g_animated)
+        JoinPath(g_animFile, g_pluginDir, isWebP ? L"wallpaper-anim.webp" : L"wallpaper-anim.gif");
+
     WriteUtf8File(g_sourceFile, path);
     AddHistory(path);
     Refit();
-    strcpy(g_status, "Imagem carregada. Clique em Aplicar fundo.");
+    strcpy(g_status, g_animated ? "Animação pronta. Clique em Aplicar fundo." : "Imagem carregada. Clique em Aplicar fundo.");
     g_statusError = 0;
-    ShowToast(L"Imagem pronta", L"Pré-visualizada. Clique em Aplicar fundo.", 1);
+    if (g_animated)
+        ShowToast(L"Animação pronta", L"GIF/WebP animado — vai rodar como fundo.", 1);
+    else
+        ShowToast(L"Imagem pronta", L"Pré-visualizada. Clique em Aplicar fundo.", 1);
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
 
@@ -550,6 +569,8 @@ static void Remove(void) {
     if (g_sourcePixels) { CoTaskMemFree(g_sourcePixels); g_sourcePixels = NULL; }
     if (g_fitted) { GdipDisposeImage(g_fitted); g_fitted = NULL; }
     DeleteFileW(g_fitFile);
+    if (g_animFile[0]) DeleteFileW(g_animFile);
+    g_animated = 0;
     WriteUtf8File(g_stateFile, L"");
     WriteUtf8File(g_sourceFile, L"");
     if (g_legacyStateFile[0]) {
@@ -786,6 +807,20 @@ static void Paint(HDC hdc) {
     DrawButton(hdc,r_apply,L"Aplicar fundo",C_GOOD,g_hover==1);
     DrawButton(hdc,r_remove,L"Remover",C_SURF,g_hover==2);
 
+    /* slideshow */
+    fillround(g, r_slides.x, r_slides.y, r_slides.w, r_slides.h, 10,
+              (ARGB)(g_slideshow ? 0xFF6457E8 : 0xFF242A35));
+    drawround(hdc, r_slides.x, r_slides.y, r_slides.w, r_slides.h, 10, rgb(C_BORDER));
+    {
+        wchar_t slideLabel[128];
+        if (g_slideshow)
+            wsprintfW(slideLabel, L"SLIDESHOW ATIVO  -  %ds", SLIDE_SECONDS);
+        else
+            wcscpy(slideLabel, L"SLIDESHOW DESLIGADO");
+        text(hdc, slideLabel, r_slides.x, r_slides.y, r_slides.w, r_slides.h,
+             hFontBold, C_TEXT, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    }
+
     /* notificação rica */
     if (g_toastEnd && g_toastTitle[0] && (int)GetTickCount() < g_toastEnd && r_toast.w > 0) {
         fillround(g, r_toast.x - 4, r_toast.y - 4, r_toast.w + 8, r_toast.h + 8, 14, (ARGB)0x2A6457E8);
@@ -821,6 +856,7 @@ static int HitTest(int x, int y) {
     if (inside(r_min, x, y)) return 7;
     if (inside(r_close, x, y)) return 8;
     if (inside(r_preview, x, y)) return 9;
+    if (inside(r_slides, x, y)) return 10;
     return -1;
 }
 
@@ -836,6 +872,7 @@ static RectI HoverRect(int idx) {
     if (idx == 7) return r_min;
     if (idx == 8) return r_close;
     if (idx == 9) return r_preview;
+    if (idx == 10) return r_slides;
     return empty;
 }
 
@@ -938,6 +975,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
     }
 
     case WM_TIMER:
+        if (wParam == 3 && g_slideshow && g_historyCount > 1) {
+            g_slideTick++;
+            if (g_slideTick >= SLIDE_SECONDS) {
+                g_slideTick = 0;
+                static int slideCursor = 0;
+                slideCursor = (slideCursor + 1) % g_historyCount;
+                LoadImageFile(g_history[slideCursor]);
+                SaveFitted();
+                ShowToast(L"Slideshow", L"Nova imagem do histórico aplicada.", 1);
+            }
+        }
         if (wParam == 2) {
             if (!g_toastEnd) { KillTimer(h, 2); return 0; }
             if ((int)GetTickCount() >= g_toastEnd) {
@@ -992,6 +1040,16 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
         else if (idx == 7) ShowWindow(h, SW_MINIMIZE);
         else if (idx == 8) PostQuitMessage(0);
         else if (idx == 9) Pick();
+        else if (idx == 10) {
+            g_slideshow = !g_slideshow;
+            g_slideTick = 0;
+            if (g_slideshow) SetTimer(h, 3, 1000, NULL);
+            else KillTimer(h, 3);
+            ShowToast(g_slideshow ? L"Slideshow ativo" : L"Slideshow desligado",
+                      g_slideshow ? L"Troca de imagem a cada 10 segundos." : L"Fundo mantido.",
+                      1);
+            InvalidateRect(h, NULL, FALSE);
+        }
         return 0;
     }
 
@@ -1007,6 +1065,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
         if (wParam == VK_ESCAPE) PostQuitMessage(0);
         else if (wParam == VK_RETURN) Apply();
         else if (wParam == 'O' && (GetKeyState(VK_CONTROL) & 0x8000)) Pick();
+        else if (wParam == 'S') {
+            g_slideshow = !g_slideshow;
+            g_slideTick = 0;
+            if (g_slideshow) SetTimer(h, 3, 1000, NULL); else KillTimer(h, 3);
+            ShowToast(g_slideshow ? L"Slideshow ativo" : L"Slideshow desligado",
+                      g_slideshow ? L"Troca de imagem a cada 10 segundos." : L"Fundo mantido.", 1);
+        }
         else if (wParam == 'H' && g_historyCount > 0) {
             static int histCursor = 0;
             histCursor = (histCursor + 1) % g_historyCount;
@@ -1048,8 +1113,6 @@ static void DetectWindowsTheme(void) {
 }
 
 /* ---------- recursos embutidos (exe unico) ---------- */
-static int FileExistsW(const wchar_t *p);
-
 static int ExtractResource(const wchar_t *name, const wchar_t *target) {
     HRSRC res = FindResourceW(NULL, name, RT_RCDATA);
     if (!res) return 0;
@@ -1395,6 +1458,7 @@ static void ResolveLocations(void) {
     JoinPath(g_sourceFile, g_pluginDir, L"wallpaper-source.txt");
     JoinPath(g_bundleFile, g_pluginDir, L"dist\\gui-experimental.cjs");
     JoinPath(g_historyFile, g_pluginDir, L"wallpaper-history.txt");
+    JoinPath(g_animFile, g_pluginDir, L"wallpaper-anim.gif");
     LoadHistory();
 
     /* Compatibilidade: se existir uma instalação antiga, escrever também lá. */

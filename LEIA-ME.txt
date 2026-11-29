@@ -32,6 +32,10 @@ Funcoes extras
   remover e sair.
 - Historico das ultimas 8 imagens em wallpaper-history.txt.
 - H = aplicar a imagem seguinte do historico.
+- Animacoes: escolha um GIF ou WebP animado e ele roda como fundo
+  (o ficheiro e copiado tal qual e o browser anima-o no CSS).
+- Slideshow: botao "SLIDESHOW" ou tecla S alterna a troca automatica
+  de imagem a cada 10 segundos, usando o historico.
 - Modos de enquadramento, escurecimento e tema claro/escuro.
 
 Ficheiros escritos na pasta Wallpaper OpenCode
@@ -47,7 +51,7 @@ dependências. Não é preciso instalar a WebP Image Extension.
 
 Atalhos
 -------
-Ctrl+O = escolher | Enter = aplicar | H = historico | Esc = sair
+Ctrl+O = escolher | Enter = aplicar | H = historico | S = slideshow | Esc = sair
 
 SmartScreen
 -----------
