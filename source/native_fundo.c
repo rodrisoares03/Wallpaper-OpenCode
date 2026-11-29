@@ -1,0 +1,1197 @@
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#define COBJMACROS
+#include <windows.h>
+#include <windowsx.h>
+#include <commdlg.h>
+#include <shellapi.h>
+#include <objidl.h>
+#include <gdiplus.h>
+#include <wincodec.h>
+#include <tlhelp32.h>
+#include <wininet.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+#pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "kernel32.lib")
+#pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "wininet.lib")
+#pragma comment(lib, "shell32.lib")
+
+/* Versao embutida. Coloque aqui o seu repositorio GitHub (usuario/repo) para
+   atualizacao automatica, ou defina a variavel OPENCODE_WALLPAPER_REPO. */
+#define APP_VERSION L"1.0.0"
+#ifndef UPDATE_REPO
+#define UPDATE_REPO L"rodrisoares03/Wallpaper-OpenCode"
+#endif
+
+#define W 1180
+#define H 760
+
+#define C_BG      (g_themeDark ? 0x10131A : 0xF2F4F7)
+#define C_BAR     (g_themeDark ? 0x171B24 : 0xFFFFFF)
+#define C_SURF    (g_themeDark ? 0x1C212B : 0xFFFFFF)
+#define C_HOVER   (g_themeDark ? 0x282E3A : 0xE9EDF2)
+#define C_BORDER  (g_themeDark ? 0x343B49 : 0xD9DEE7)
+#define C_TEXT    (g_themeDark ? 0xE7EAF0 : 0x202735)
+#define C_MUTED   (g_themeDark ? 0x9AA4B4 : 0x697586)
+#define C_ACCENT  0x6457E8
+#define C_CYAN    (g_themeDark ? 0x8CCFD2 : 0x327A85)
+#define C_GOOD    0x1AA778
+#define C_BAD     0xD9545D
+
+static const CLSID CLSID_PNG = {0x557CF406,0x1A04,0x11D3,{0x9A,0x73,0x00,0x00,0xF8,0x1E,0xF3,0x2E}};
+
+typedef struct { int x, y, w, h; } RectI;
+
+static HWND g_hwnd;
+static ULONG_PTR g_gdi;
+static int g_themeDark = 0;
+static GpImage *g_source = NULL;
+static GpImage *g_fitted = NULL;
+static BYTE *g_sourcePixels = NULL;
+static int g_sw = 1920, g_sh = 1080;
+static int g_mode = 0;      /* 0 cobrir, 1 ajustar, 2 esticar */
+static int g_simulate = 0;
+static int g_dark = 0;
+static wchar_t g_sourcePath[MAX_PATH];
+static wchar_t g_exeDir[MAX_PATH];
+static wchar_t g_pluginDir[MAX_PATH];
+static wchar_t g_fitFile[MAX_PATH];
+static wchar_t g_stateFile[MAX_PATH];
+static wchar_t g_sourceFile[MAX_PATH];
+static wchar_t g_bundleFile[MAX_PATH];
+static int g_installedNow = 0;
+static char g_status[256] = "Pronto. Escolha uma imagem.";
+static int g_statusError = 0;
+static int g_hover = -1;    /* indice do botao sob o mouse */
+
+static RectI r_preview = {104, 154, 700, 368};
+static RectI r_pick    = {104, 576, 190, 46};
+static RectI r_apply   = {850, 680, 180, 48};
+static RectI r_remove  = {1042, 680, 100, 48};
+static RectI r_mode    = {850, 200, 290, 66};
+static RectI r_toggle  = {850, 320, 290, 50};
+static RectI r_sim     = {850, 405, 290, 50};
+static RectI r_theme   = {1004, 8, 48, 44};
+static RectI r_min     = {1082, 8, 40, 40};
+static RectI r_close   = {1128, 8, 40, 40};
+
+static HFONT hFontSmall, hFontTiny, hFontBold, hFontTitle, hFontNote;
+static wchar_t statusw_global[300];
+
+typedef struct { DWORD *pids; DWORD count; int bestW, bestH; } EnumCtx;
+
+static int inside(RectI r, int x, int y) {
+    return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+}
+
+static COLORREF rgb(int argb) {
+    return RGB((argb >> 16) & 255, (argb >> 8) & 255, argb & 255);
+}
+
+static void text(HDC hdc, const wchar_t *s, int x, int y, int w, int h, HFONT f, int color, UINT flags) {
+    HFONT old = (HFONT)SelectObject(hdc, f);
+    SetTextColor(hdc, rgb(color));
+    SetBkMode(hdc, TRANSPARENT);
+    RECT rc = {x, y, x + w, y + h};
+    DrawTextW(hdc, s, -1, &rc, flags);
+    SelectObject(hdc, old);
+}
+
+static GpPath * roundpath(int x, int y, int w, int h, int radius) {
+    GpPath * p = NULL;
+    GdipCreatePath(0, &p);
+    GdipAddPathArcI(p, x, y, radius * 2, radius * 2, 180, 90);
+    GdipAddPathArcI(p, x + w - radius * 2, y, radius * 2, radius * 2, 270, 90);
+    GdipAddPathArcI(p, x + w - radius * 2, y + h - radius * 2, radius * 2, radius * 2, 0, 90);
+    GdipAddPathArcI(p, x, y + h - radius * 2, radius * 2, radius * 2, 90, 90);
+    GdipClosePathFigure(p);
+    return p;
+}
+
+static void fillround(GpGraphics *g, int x, int y, int w, int h, int radius, ARGB color) {
+    GpPath * p = roundpath(x, y, w, h, radius);
+    GpBrush *b = NULL;
+    GdipCreateSolidFill(color, &b);
+    GdipFillPath(g, b, p);
+    GdipDeleteBrush(b);
+    GdipDeletePath(p);
+}
+
+static void drawround(HDC hdc, int x, int y, int w, int h, int radius, COLORREF color) {
+    GpPath * p = roundpath(x, y, w, h, radius);
+    GpGraphics *g = NULL;
+    GpPen *pen = NULL;
+    GdipCreateFromHDC(hdc, &g);
+    {
+        DWORD r = color & 255, gg = (color >> 8) & 255, b = (color >> 16) & 255;
+        GdipCreatePen1((ARGB)(0xFF000000 | (r << 16) | (gg << 8) | b), 1.0f, UnitPixel, &pen);
+    }
+    GdipDrawPath(g, pen, p);
+    GdipDeletePen(pen);
+    GdipDeleteGraphics(g);
+    GdipDeletePath(p);
+}
+
+BOOL CALLBACK EnumCb(HWND h, LPARAM l);
+
+static void DetectResolution(void) {
+    DWORD pids[512];
+    DWORD count = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+        PROCESSENTRY32W pe;
+        pe.dwSize = sizeof(pe);
+        if (Process32FirstW(snap, &pe)) {
+            do {
+                if (wcsstr(pe.szExeFile, L"opencode") && count < 512)
+                    pids[count++] = pe.th32ProcessID;
+            } while (Process32NextW(snap, &pe));
+        }
+        CloseHandle(snap);
+    }
+
+    EnumCtx ctx;
+    ctx.pids = pids; ctx.count = count; ctx.bestW = 0; ctx.bestH = 0;
+
+    EnumWindows(EnumCb, (LPARAM)&ctx);
+    if (ctx.bestW > 0) { g_sw = ctx.bestW; g_sh = ctx.bestH; }
+}
+
+BOOL CALLBACK EnumCb(HWND h, LPARAM l) {
+    EnumCtx *ctx = (EnumCtx *)l;
+    if (!IsWindowVisible(h)) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    int found = 0;
+    for (DWORD i = 0; i < ctx->count; i++) if (ctx->pids[i] == pid) { found = 1; break; }
+    if (!found) return TRUE;
+
+    wchar_t title[256];
+    if (GetWindowTextW(h, title, 256) == 0) return TRUE;
+
+    RECT rc;
+    if (!GetClientRect(h, &rc)) return TRUE;
+    int w = rc.right - rc.left;
+    int hh = rc.bottom - rc.top;
+    if (w < 480 || hh < 320) return TRUE;
+    if (w * hh > ctx->bestW * ctx->bestH) { ctx->bestW = w; ctx->bestH = hh; }
+    return TRUE;
+}
+
+static void JoinPath(wchar_t *out, const wchar_t *dir, const wchar_t *name) {
+    wcsncpy(out, dir, MAX_PATH - 1);
+    out[MAX_PATH - 1] = 0;
+    size_t n = wcslen(out);
+    if (n && out[n - 1] != L'\\' && out[n - 1] != L'/') { out[n] = L'\\'; out[n + 1] = 0; }
+    wcsncat(out, name, MAX_PATH - wcslen(out) - 1);
+}
+
+static void ToForward(wchar_t *s) {
+    for (wchar_t *p = s; *p; p++) if (*p == L'\\') *p = L'/';
+}
+
+static void WriteUtf8File(const wchar_t *path, const wchar_t *value) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, value, -1, NULL, 0, NULL, NULL);
+    if (n <= 0) return;
+    char *buf = (char *)malloc((size_t)n + 1);
+    if (!buf) return;
+    WideCharToMultiByte(CP_UTF8, 0, value, -1, buf, n, NULL, NULL);
+    FILE *f = _wfopen(path, L"wb");
+    if (f) { fwrite(buf, 1, (size_t)(n - 1), f); fclose(f); }
+    free(buf);
+}
+
+static int CopyOne(const wchar_t *from, const wchar_t *to) {
+    if (!from[0] || !to[0]) return 0;
+    HANDLE h = CreateFileW(from, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    HANDLE o = CreateFileW(to, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (o == INVALID_HANDLE_VALUE) { CloseHandle(h); return 0; }
+    BYTE buf[16384];
+    DWORD got = 0, put = 0;
+    int ok = 1;
+    while (ReadFile(h, buf, sizeof(buf), &got, NULL) && got) {
+        if (!WriteFile(o, buf, got, &put, NULL) || put != got) { ok = 0; break; }
+    }
+    CloseHandle(h);
+    CloseHandle(o);
+    return ok;
+}
+
+static void SaveFitted(void) {
+    GdipSaveImageToFile(g_fitted, g_fitFile, &CLSID_PNG, NULL);
+    wchar_t forward[MAX_PATH];
+    wcsncpy(forward, g_fitFile, MAX_PATH - 1);
+    forward[MAX_PATH - 1] = 0;
+    ToForward(forward);
+    WriteUtf8File(g_stateFile, forward);
+}
+
+static void Refit(void) {
+    if (!g_source) return;
+    if (g_fitted) { GdipDisposeImage(g_fitted); g_fitted = NULL; }
+
+    GpBitmap *bmp = NULL;
+    if (GdipCreateBitmapFromScan0(g_sw, g_sh, 0, PixelFormat24bppRGB, NULL, &bmp) != Ok) return;
+    GpGraphics *g = NULL;
+    GdipGetImageGraphicsContext((GpImage *)bmp, &g);
+    GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
+    GdipSetSmoothingMode(g, SmoothingModeHighQuality);
+    GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
+
+    UINT sw = 0, sh = 0;
+    GdipGetImageWidth(g_source, &sw);
+    GdipGetImageHeight(g_source, &sh);
+
+    if (g_mode == 2) {
+        GdipDrawImageRectRectI(g, g_source, 0, 0, g_sw, g_sh, 0, 0, (INT)sw, (INT)sh, UnitPixel, NULL, NULL, NULL);
+    } else {
+        double scale = g_mode == 0
+            ? (double)fmax((double)g_sw / sw, (double)g_sh / sh)
+            : (double)fmin((double)g_sw / sw, (double)g_sh / sh);
+        int w = (int)ceil(sw * scale), h = (int)ceil(sh * scale);
+        int x = (g_sw - w) / 2, y = (g_sh - h) / 2;
+        if (g_mode == 1) {
+            GpBrush *b = NULL;
+            GdipCreateSolidFill((ARGB)0xFF08090D, &b);
+            GdipFillRectangleI(g, b, 0, 0, g_sw, g_sh);
+            GdipDeleteBrush(b);
+        }
+        GdipDrawImageRectI(g, g_source, x, y, w, h);
+    }
+    if (g_dark) {
+        GpBrush *shade = NULL;
+        GdipCreateSolidFill((ARGB)0x70050912, &shade);
+        GdipFillRectangleI(g, shade, 0, 0, g_sw, g_sh);
+        GdipDeleteBrush(shade);
+    }
+    GdipDeleteGraphics(g);
+    g_fitted = (GpImage *)bmp;
+    SaveFitted();
+    InvalidateRect(g_hwnd, NULL, FALSE);
+}
+
+static HRESULT LoadImageWithWIC(const wchar_t *path, GpImage **imageOut, BYTE **pixelsOut) {
+    IWICImagingFactory *factory = NULL;
+    IWICBitmapDecoder *decoder = NULL;
+    IWICBitmapFrameDecode *frame = NULL;
+    IWICFormatConverter *converter = NULL;
+    BYTE *pixels = NULL;
+    UINT width = 0, height = 0, stride = 0, bytes = 0;
+    HRESULT hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+                                  &IID_IWICImagingFactory, (void **)&factory);
+    if (FAILED(hr)) goto done;
+    hr = IWICImagingFactory_CreateDecoderFromFilename(factory, path, NULL, GENERIC_READ,
+                                                        WICDecodeMetadataCacheOnLoad, &decoder);
+    if (FAILED(hr)) goto done;
+    hr = IWICBitmapDecoder_GetFrame(decoder, 0, &frame);
+    if (FAILED(hr)) goto done;
+    hr = IWICBitmapFrameDecode_GetSize(frame, &width, &height);
+    if (FAILED(hr) || !width || !height || width > 32768 || height > 32768) { hr = E_FAIL; goto done; }
+    if ((ULONGLONG)width * height * 4 > 536870912ULL) { hr = E_OUTOFMEMORY; goto done; }
+    stride = width * 4;
+    bytes = stride * height;
+    pixels = (BYTE *)CoTaskMemAlloc(bytes);
+    if (!pixels) { hr = E_OUTOFMEMORY; goto done; }
+    hr = IWICImagingFactory_CreateFormatConverter(factory, &converter);
+    if (FAILED(hr)) goto done;
+    hr = IWICFormatConverter_Initialize(converter, (IWICBitmapSource *)frame,
+                                        &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone,
+                                        NULL, 0.0, WICBitmapPaletteTypeCustom);
+    if (FAILED(hr)) goto done;
+    hr = IWICBitmapSource_CopyPixels((IWICBitmapSource *)converter, NULL, stride, bytes, pixels);
+    if (FAILED(hr)) goto done;
+    {
+        GpBitmap *bmp = NULL;
+        if (GdipCreateBitmapFromScan0((INT)width, (INT)height, (INT)stride,
+                                      PixelFormat32bppARGB, pixels, &bmp) != Ok) {
+            hr = E_FAIL; goto done;
+        }
+        *imageOut = (GpImage *)bmp;
+        *pixelsOut = pixels;
+        pixels = NULL;
+    }
+    hr = S_OK;
+done:
+    if (pixels) CoTaskMemFree(pixels);
+    if (converter) IWICFormatConverter_Release(converter);
+    if (frame) IWICBitmapFrameDecode_Release(frame);
+    if (decoder) IWICBitmapDecoder_Release(decoder);
+    if (factory) IWICImagingFactory_Release(factory);
+    return hr;
+}
+
+/* Descodificador WebP oficial (libwebp 1.4.0) incluído na pasta do pacote. */
+typedef unsigned char *(*WebPDecodeBGRA_fn)(const unsigned char *, size_t, int *, int *);
+typedef void (*WebPFree_fn)(void *);
+
+static HRESULT LoadWebPWithDll(const wchar_t *path, GpImage **imageOut, BYTE **pixelsOut) {
+    wchar_t dll[MAX_PATH];
+    JoinPath(dll, g_exeDir, L"libwebp.dll");
+    HMODULE lib = LoadLibraryW(dll);
+    if (!lib) {
+        JoinPath(dll, g_pluginDir, L"libwebp.dll");
+        lib = LoadLibraryW(dll);
+    }
+    if (!lib) lib = LoadLibraryW(L"libwebp.dll");
+    if (!lib) return E_FAIL;
+
+    WebPDecodeBGRA_fn decode = (WebPDecodeBGRA_fn)GetProcAddress(lib, "WebPDecodeBGRA");
+    WebPFree_fn wfree = (WebPFree_fn)GetProcAddress(lib, "WebPFree");
+    if (!decode || !wfree) { FreeLibrary(lib); return E_FAIL; }
+
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) { FreeLibrary(lib); return E_FAIL; }
+    DWORD size = GetFileSize(h, NULL);
+    if (size == 0 || size > 200 * 1024 * 1024) { CloseHandle(h); FreeLibrary(lib); return E_FAIL; }
+    unsigned char *raw = (unsigned char *)malloc(size);
+    if (!raw) { CloseHandle(h); FreeLibrary(lib); return E_FAIL; }
+    DWORD got = 0;
+    if (!ReadFile(h, raw, size, &got, NULL) || got != size) { free(raw); CloseHandle(h); FreeLibrary(lib); return E_FAIL; }
+    CloseHandle(h);
+
+    int w = 0, hh = 0;
+    unsigned char *bgra = decode(raw, size, &w, &hh);
+    free(raw);
+    if (!bgra || w <= 0 || hh <= 0) { FreeLibrary(lib); return E_FAIL; }
+
+    size_t bytes = (size_t)w * hh * 4;
+    BYTE *copy = (BYTE *)CoTaskMemAlloc(bytes);
+    if (!copy) { wfree(bgra); FreeLibrary(lib); return E_FAIL; }
+    memcpy(copy, bgra, bytes);
+    wfree(bgra);
+    FreeLibrary(lib);
+
+    GpBitmap *bmp = NULL;
+    if (GdipCreateBitmapFromScan0(w, hh, w * 4, PixelFormat32bppARGB, copy, &bmp) != Ok) {
+        CoTaskMemFree(copy);
+        return E_FAIL;
+    }
+    *imageOut = (GpImage *)bmp;
+    *pixelsOut = copy;
+    return S_OK;
+}
+
+static void LoadImageFile(const wchar_t *path) {
+    GpImage *img = NULL;
+    BYTE *imagePixels = NULL;
+    const wchar_t *ext = wcsrchr(path, L'.');
+    int isWebP = ext && (_wcsicmp(ext, L".webp") == 0);
+    int loaded = 0;
+    if (isWebP) loaded = SUCCEEDED(LoadWebPWithDll(path, &img, &imagePixels));
+    if (!loaded && GdipLoadImageFromFile(path, &img) == Ok) loaded = 1;
+    if (!loaded) {
+        if (FAILED(LoadImageWithWIC(path, &img, &imagePixels))) {
+            strcpy(g_status, "Formato nao reconhecido. Use PNG, JPG, WEBP, GIF, BMP ou TIF.");
+            g_statusError = 1;
+            InvalidateRect(g_hwnd, NULL, FALSE);
+            return;
+        }
+    }
+    if (g_source) GdipDisposeImage(g_source);
+    if (g_sourcePixels) CoTaskMemFree(g_sourcePixels);
+    g_sourcePixels = imagePixels;
+    g_source = img;
+    wcsncpy(g_sourcePath, path, MAX_PATH - 1);
+    g_sourcePath[MAX_PATH - 1] = 0;
+    WriteUtf8File(g_sourceFile, path);
+    Refit();
+    strcpy(g_status, "Imagem carregada. Clique em Aplicar fundo.");
+    g_statusError = 0;
+    InvalidateRect(g_hwnd, NULL, FALSE);
+}
+
+static void Pick(void) {
+    wchar_t file[MAX_PATH] = L"";
+    OPENFILENAMEW ofn;
+    ZeroMemory(&ofn, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = L"Imagens compatíveis\0*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico\0Todos os arquivos\0*.*\0\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_EXPLORER | OFN_HIDEREADONLY;
+    ofn.lpstrTitle = L"Escolher imagem de fundo";
+    if (GetOpenFileNameW(&ofn)) LoadImageFile(file);
+}
+
+static void Apply(void) {
+    if (!g_fitted) {
+        strcpy(g_status, "Escolha uma imagem antes de aplicar.");
+        g_statusError = 1;
+    } else {
+        SaveFitted();
+        strcpy(g_status, "Aplicado! O OpenCode atualiza em cerca de 2 segundos.");
+        g_statusError = 0;
+    }
+    InvalidateRect(g_hwnd, NULL, FALSE);
+}
+
+static void Remove(void) {
+    if (g_source) { GdipDisposeImage(g_source); g_source = NULL; }
+    if (g_sourcePixels) { CoTaskMemFree(g_sourcePixels); g_sourcePixels = NULL; }
+    if (g_fitted) { GdipDisposeImage(g_fitted); g_fitted = NULL; }
+    DeleteFileW(g_fitFile);
+    WriteUtf8File(g_stateFile, L"");
+    WriteUtf8File(g_sourceFile, L"");
+    g_sourcePath[0] = 0;
+    strcpy(g_status, "Fundo removido.");
+    g_statusError = 0;
+    InvalidateRect(g_hwnd, NULL, FALSE);
+}
+
+static void LoadSaved(void) {
+    const wchar_t *files[] = { g_sourceFile, g_stateFile };
+    for (int i = 0; i < 2; i++) {
+        FILE *f = _wfopen(files[i], L"rb");
+        if (!f) continue;
+        char buf[2048];
+        size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+        fclose(f);
+        buf[n] = 0;
+        char *p = buf;
+        /* remove BOM UTF-8 e quebras de linha */
+        if ((unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF) p += 3;
+        n = strlen(p);
+        while (n > 0 && (p[n - 1] == '\n' || p[n - 1] == '\r')) p[--n] = 0;
+        wchar_t wide[MAX_PATH];
+        if (MultiByteToWideChar(CP_UTF8, 0, p, -1, wide, MAX_PATH) > 0 && wide[0]) {
+            LoadImageFile(wide);
+            return;
+        }
+    }
+}
+
+static void DrawPreview(HDC hdc, GpGraphics *g) {
+    /* fundo arredondado */
+    GpPath * clip = roundpath(r_preview.x, r_preview.y, r_preview.w, r_preview.h, 12);
+    GdipSetClipPath(g, clip, CombineModeReplace);
+
+    GpBrush *bg = NULL;
+    GdipCreateSolidFill((ARGB)(g_themeDark?0xFF171C25:0xFFE7EBF1), &bg);
+    GdipFillRectangleI(g, bg, r_preview.x, r_preview.y, r_preview.w, r_preview.h);
+    GdipDeleteBrush(bg);
+
+    if (g_fitted) {
+        UINT iw = 0, ih = 0;
+        GdipGetImageWidth(g_fitted, &iw);
+        GdipGetImageHeight(g_fitted, &ih);
+        double scale = fmax((double)r_preview.w / iw, (double)r_preview.h / ih);
+        int w = (int)ceil(iw * scale), h = (int)ceil(ih * scale);
+        int x = r_preview.x + (r_preview.w - w) / 2;
+        int y = r_preview.y + (r_preview.h - h) / 2;
+        GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
+        GdipDrawImageRectI(g, g_fitted, x, y, w, h);
+
+        if (g_simulate) {
+            GpBrush *panel = NULL;
+            GdipCreateSolidFill((ARGB)0x780C0D13, &panel);
+            GdipFillRectangleI(g, panel, r_preview.x, r_preview.y, r_preview.w, 26);
+            GdipDeleteBrush(panel);
+            GdipCreateSolidFill((ARGB)0x5A0A0B10, &panel);
+            GdipFillRectangleI(g, panel, r_preview.x, r_preview.y + 26, 132, r_preview.h - 26);
+            GdipDeleteBrush(panel);
+            GdipCreateSolidFill((ARGB)0x6E464C62, &panel);
+            for (int i = 0; i < 7; i++)
+                GdipFillRectangleI(g, panel, r_preview.x + 16, r_preview.y + 48 + i * 22, i == 2 ? 96 : 74, 6);
+            GdipDeleteBrush(panel);
+            GdipCreateSolidFill((ARGB)0x82B4BACF, &panel);
+            for (int i = 0; i < 5; i++)
+                GdipFillRectangleI(g, panel, r_preview.x + 168, r_preview.y + 60 + i * 26, 230 - i * 22, 7);
+            GdipDeleteBrush(panel);
+            fillround(g, r_preview.x + 156, r_preview.y + r_preview.h - 58, r_preview.w - 186, 40, 10, (ARGB)0xAA161822);
+            text(hdc, L"Pergunte qualquer coisa...", r_preview.x + 170, r_preview.y + r_preview.h - 52, 300, 28,
+                 hFontSmall, 0xAABEC4DC, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        }
+
+    } else {
+        /* placeholder */
+        HPEN pen = CreatePen(PS_SOLID, 2, rgb(0x606680));
+        HPEN oldp = (HPEN)SelectObject(hdc, pen);
+        int cx = r_preview.x + r_preview.w / 2, cy = r_preview.y + r_preview.h / 2 - 12;
+        Rectangle(hdc, cx - 30, cy - 22, cx + 30, cy + 22);
+        Ellipse(hdc, cx - 14, cy - 12, cx - 2, cy);
+        MoveToEx(hdc, cx - 28, cy + 18, NULL); LineTo(hdc, cx - 8, cy - 4);
+        MoveToEx(hdc, cx - 8, cy - 4, NULL); LineTo(hdc, cx + 5, cy + 9);
+        MoveToEx(hdc, cx + 5, cy + 9, NULL); LineTo(hdc, cx + 27, cy + 18);
+        SelectObject(hdc, oldp);
+        DeleteObject(pen);
+        text(hdc, L"Arraste uma imagem aqui", cx - 150, cy + 42, 300, 22, hFontBold, C_TEXT, DT_CENTER | DT_SINGLELINE);
+        text(hdc, L"ou clique para escolher  -  Ctrl+O", cx - 180, cy + 66, 360, 20, hFontSmall, C_MUTED, DT_CENTER | DT_SINGLELINE);
+    }
+    GdipResetClip(g);
+    GdipDeletePath(clip);
+
+    drawround(hdc, r_preview.x, r_preview.y, r_preview.w, r_preview.h, 12, rgb(C_BORDER));
+
+    /* etiqueta PRÉVIA AO VIVO */
+    fillround(g, r_preview.x + 16, r_preview.y + 14, 82, 24, 8, (ARGB)(g_themeDark?0xCC202630:0xCCFFFFFF));
+    GpBrush *dot = NULL;
+    GdipCreateSolidFill((ARGB)0xFF1AA778, &dot);
+    GdipFillEllipseI(g, dot, r_preview.x + 27, r_preview.y + 21, 8, 8);
+    GdipDeleteBrush(dot);
+    text(hdc, L"PRÉVIA", r_preview.x + 40, r_preview.y + 14, 54, 24, hFontTiny, C_TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+}
+
+static void DrawButton(HDC hdc, RectI r, const wchar_t *label, int color, int hovered) {
+    GpPath * p = roundpath(r.x, r.y, r.w, r.h, 10);
+    GpGraphics *g = NULL;
+    GpBrush *b = NULL;
+    GdipCreateFromHDC(hdc, &g);
+    GdipCreateSolidFill((ARGB)(0xFF000000 | color), &b);
+    GdipFillPath(g, b, p);
+    GdipDeleteBrush(b);
+    GdipDeleteGraphics(g);
+    GdipDeletePath(p);
+    if (hovered) drawround(hdc, r.x, r.y, r.w, r.h, 10, rgb(C_BORDER));
+    text(hdc, label, r.x, r.y, r.w, r.h, hFontBold, color == C_SURF ? C_TEXT : 0xFFFFFF, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+}
+
+static void DrawCard(HDC hdc, int x, int y, int w, const wchar_t *title, const wchar_t *value) {
+    GpPath * p = roundpath(x, y, w, 50, 9);
+    GpGraphics *g = NULL;
+    GpBrush *b = NULL;
+    GdipCreateFromHDC(hdc, &g);
+    GdipCreateSolidFill((ARGB)0xFFFFFFFF, &b);
+    GdipFillPath(g, b, p);
+    GdipDeleteBrush(b);
+    GdipDeleteGraphics(g);
+    GdipDeletePath(p);
+    drawround(hdc, x, y, w, 50, 9, rgb(C_BORDER));
+    text(hdc, title, x + 12, y + 6, w - 20, 14, hFontTiny, C_MUTED, DT_LEFT | DT_SINGLELINE);
+    text(hdc, value, x + 12, y + 24, w - 20, 20, hFontBold, C_CYAN, DT_LEFT | DT_SINGLELINE);
+}
+
+static void Paint(HDC hdc) {
+    RECT rc; GetClientRect(g_hwnd,&rc);
+    HBRUSH bg=CreateSolidBrush(rgb(C_BG)); FillRect(hdc,&rc,bg); DeleteObject(bg);
+    GpGraphics *g=NULL; GdipCreateFromHDC(hdc,&g); GdipSetSmoothingMode(g,SmoothingModeAntiAlias);
+    GpBrush *b=NULL;
+    ARGB topSurface=(ARGB)(0xFF000000|C_BAR);
+    ARGB panelSurface=(ARGB)(0xFF000000|C_SURF);
+    ARGB controlSurface=(ARGB)(g_themeDark?0xFF242A35:0xFFF4F5F8);
+    ARGB previewFrame=(ARGB)(g_themeDark?0xFF2B323E:0xFFDFE4EB);
+
+    /* clean editor header */
+    GdipCreateSolidFill(topSurface,&b); GdipFillRectangleI(g,b,0,0,W,62); GdipDeleteBrush(b);
+    HPEN line=CreatePen(PS_SOLID,1,rgb(C_BORDER)), old=(HPEN)SelectObject(hdc,line);
+    MoveToEx(hdc,0,61,NULL); LineTo(hdc,W,61); SelectObject(hdc,old); DeleteObject(line);
+    fillround(g,24,15,32,32,10,(ARGB)0xFF6457E8);
+    text(hdc,L"W",24,15,32,32,hFontBold,0xFFFFFF,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+    text(hdc,L"WALLPAPER STUDIO",70,12,250,22,hFontBold,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    text(hdc,L"OPENCODE  /  PERSONALIZAÇÃO",70,34,280,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    wchar_t res[64]; wsprintfW(res,L"%d × %d",g_sw,g_sh);
+    fillround(g,W-340,16,156,30,10,controlSurface);
+    GdipCreateSolidFill((ARGB)0xFF1AA778,&b); GdipFillEllipseI(g,b,W-324,27,8,8); GdipDeleteBrush(b);
+    text(hdc,res,W-307,16,110,30,hFontBold,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    fillround(g,r_theme.x,r_theme.y+2,r_theme.w,r_theme.h-4,10,controlSurface);
+    if(!g_themeDark){
+        GdipCreateSolidFill((ARGB)0xFFF2B84B,&b); GdipFillEllipseI(g,b,r_theme.x+17,r_theme.y+14,14,14); GdipDeleteBrush(b);
+        HPEN sun=CreatePen(PS_SOLID,2,RGB(220,157,39)), os=(HPEN)SelectObject(hdc,sun);
+        MoveToEx(hdc,r_theme.x+24,r_theme.y+7,NULL); LineTo(hdc,r_theme.x+24,r_theme.y+11);
+        MoveToEx(hdc,r_theme.x+24,r_theme.y+31,NULL); LineTo(hdc,r_theme.x+24,r_theme.y+35);
+        MoveToEx(hdc,r_theme.x+10,r_theme.y+21,NULL); LineTo(hdc,r_theme.x+14,r_theme.y+21);
+        MoveToEx(hdc,r_theme.x+34,r_theme.y+21,NULL); LineTo(hdc,r_theme.x+38,r_theme.y+21);
+        MoveToEx(hdc,r_theme.x+14,r_theme.y+11,NULL); LineTo(hdc,r_theme.x+17,r_theme.y+14);
+        MoveToEx(hdc,r_theme.x+31,r_theme.y+28,NULL); LineTo(hdc,r_theme.x+34,r_theme.y+31);
+        MoveToEx(hdc,r_theme.x+14,r_theme.y+31,NULL); LineTo(hdc,r_theme.x+17,r_theme.y+28);
+        MoveToEx(hdc,r_theme.x+31,r_theme.y+14,NULL); LineTo(hdc,r_theme.x+34,r_theme.y+11);
+        SelectObject(hdc,os); DeleteObject(sun);
+    } else {
+        GdipCreateSolidFill((ARGB)0xFFE7B95B,&b); GdipFillEllipseI(g,b,r_theme.x+15,r_theme.y+12,18,18); GdipDeleteBrush(b);
+        GdipCreateSolidFill(topSurface,&b); GdipFillEllipseI(g,b,r_theme.x+23,r_theme.y+8,18,18); GdipDeleteBrush(b);
+    }
+    HPEN mp=CreatePen(PS_SOLID,2,rgb(C_MUTED)), oldp=(HPEN)SelectObject(hdc,mp);
+    MoveToEx(hdc,r_min.x+14,r_min.y+21,NULL); LineTo(hdc,r_min.x+28,r_min.y+21);
+    MoveToEx(hdc,r_close.x+15,r_close.y+15,NULL); LineTo(hdc,r_close.x+27,r_close.y+27);
+    MoveToEx(hdc,r_close.x+27,r_close.y+15,NULL); LineTo(hdc,r_close.x+15,r_close.y+27);
+    SelectObject(hdc,oldp); DeleteObject(mp);
+
+    text(hdc,L"EDITOR DE FUNDO",104,82,270,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE);
+    text(hdc,L"Pré-visualização",104,101,500,34,hFontTitle,C_TEXT,DT_LEFT|DT_SINGLELINE);
+    text(hdc,L"Ajusta a imagem e vê o resultado antes de aplicar.",104,132,650,18,hFontSmall,C_MUTED,DT_LEFT|DT_SINGLELINE);
+    fillround(g,r_preview.x-5,r_preview.y-5,r_preview.w+10,r_preview.h+10,16,previewFrame);
+    DrawPreview(hdc,g);
+    if(g_source){
+        const wchar_t *base=g_sourcePath, *q1=wcsrchr(g_sourcePath,L'\\'), *q2=wcsrchr(g_sourcePath,L'/');
+        if(q1 && (!q2 || q1>q2)) base=q1+1; else if(q2) base=q2+1;
+        text(hdc,base,104,535,500,20,hFontBold,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+        text(hdc,L"Imagem selecionada",104,554,300,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE);
+    } else {
+        text(hdc,L"Nenhuma imagem selecionada",104,535,500,20,hFontBold,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+        text(hdc,L"Abre uma imagem ou arrasta-a para a área de pré-visualização.",104,554,650,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE);
+    }
+    DrawButton(hdc,r_pick,L"Escolher imagem",C_ACCENT,g_hover==0);
+    text(hdc,L"Ctrl+O",310,576,90,46,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+
+    /* separate settings inspector */
+    fillround(g,830,82,330,538,14,panelSurface); drawround(hdc,830,82,330,538,14,rgb(C_BORDER));
+    text(hdc,L"AJUSTES",850,101,220,18,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE);
+    text(hdc,L"Aparência",850,124,260,28,hFontBold,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    line=CreatePen(PS_SOLID,1,rgb(C_BORDER)); old=(HPEN)SelectObject(hdc,line); MoveToEx(hdc,850,164,NULL); LineTo(hdc,1140,164); SelectObject(hdc,old); DeleteObject(line);
+    text(hdc,L"ENQUADRAMENTO",850,177,250,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE);
+    fillround(g,r_mode.x,r_mode.y,r_mode.w,r_mode.h,10,controlSurface); drawround(hdc,r_mode.x,r_mode.y,r_mode.w,r_mode.h,10,rgb(C_BORDER));
+    const wchar_t *modes[]={L"PREENCHER",L"AJUSTAR",L"ESTICAR"};
+    text(hdc,modes[g_mode],r_mode.x+14,r_mode.y+8,260,26,hFontBold,C_ACCENT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    text(hdc,L"Clica para alternar o enquadramento",r_mode.x+14,r_mode.y+37,264,18,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    text(hdc,L"TONALIDADE",850,291,250,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE);
+    fillround(g,r_toggle.x,r_toggle.y,r_toggle.w,r_toggle.h,10,controlSurface); drawround(hdc,r_toggle.x,r_toggle.y,r_toggle.w,r_toggle.h,10,rgb(C_BORDER));
+    text(hdc,L"Escurecer para tema escuro",r_toggle.x+14,r_toggle.y,210,r_toggle.h,hFontSmall,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    fillround(g,r_toggle.x+248,r_toggle.y+15,28,18,9,g_dark?(ARGB)0xFF6457E8:(ARGB)0xFFD2D7E0);
+    GdipCreateSolidFill((ARGB)0xFFFFFFFF,&b); GdipFillEllipseI(g,b,r_toggle.x+(g_dark?260:248),r_toggle.y+16,16,16); GdipDeleteBrush(b);
+    text(hdc,L"SIMULAÇÃO",850,382,250,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE);
+    fillround(g,r_sim.x,r_sim.y,r_sim.w,r_sim.h,10,controlSurface); drawround(hdc,r_sim.x,r_sim.y,r_sim.w,r_sim.h,10,rgb(C_BORDER));
+    fillround(g,r_sim.x+14,r_sim.y+16,18,18,5,g_simulate?(ARGB)0xFF6457E8:(ARGB)0xFFD2D7E0);
+    if(g_simulate){ HPEN ck=CreatePen(PS_SOLID,2,rgb(0xFFFFFF)),op=(HPEN)SelectObject(hdc,ck); MoveToEx(hdc,r_sim.x+18,r_sim.y+25,NULL); LineTo(hdc,r_sim.x+22,r_sim.y+29); LineTo(hdc,r_sim.x+29,r_sim.y+20); SelectObject(hdc,op); DeleteObject(ck); }
+    text(hdc,L"Simular interface do OpenCode",r_sim.x+44,r_sim.y,r_sim.w-54,r_sim.h,hFontSmall,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    text(hdc,L"SAÍDA",850,469,250,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE);
+    wchar_t sourceSize[64], fit[80];
+    if(g_source){UINT iw=0,ih=0;GdipGetImageWidth(g_source,&iw);GdipGetImageHeight(g_source,&ih);wsprintfW(sourceSize,L"%u × %u px",iw,ih);} else wcscpy(sourceSize,L"—");
+    wsprintfW(fit,L"%d × %d px  /  PNG",g_sw,g_sh);
+    fillround(g,850,493,138,75,10,controlSurface); fillround(g,998,493,142,75,10,controlSurface);
+    text(hdc,L"ORIGINAL",862,501,120,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE); text(hdc,sourceSize,862,526,120,24,hFontBold,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    text(hdc,L"RESULTADO",1010,501,120,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE); text(hdc,fit,1010,526,122,24,hFontBold,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+
+    /* footer keeps the status and primary actions out of the canvas */
+    GdipCreateSolidFill(topSurface,&b); GdipFillRectangleI(g,b,0,642,W,118); GdipDeleteBrush(b);
+    line=CreatePen(PS_SOLID,1,rgb(C_BORDER)); old=(HPEN)SelectObject(hdc,line); MoveToEx(hdc,0,642,NULL); LineTo(hdc,W,642); SelectObject(hdc,old); DeleteObject(line);
+    GdipCreateSolidFill((ARGB)(0xFF000000|(g_statusError?C_BAD:C_GOOD)),&b); GdipFillEllipseI(g,b,106,690,9,9); GdipDeleteBrush(b);
+    wchar_t sw[300]; MultiByteToWideChar(CP_UTF8,0,g_status,-1,sw,300); text(hdc,sw,124,675,670,40,hFontSmall,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    DrawButton(hdc,r_apply,L"Aplicar fundo",C_GOOD,g_hover==1);
+    DrawButton(hdc,r_remove,L"Remover",C_SURF,g_hover==2);
+    GdipDeleteGraphics(g); drawround(hdc,0,0,W-1,H-1,16,rgb(C_BORDER));
+}
+static int HitTest(int x, int y) {
+    if (inside(r_pick, x, y)) return 0;
+    if (inside(r_apply, x, y)) return 1;
+    if (inside(r_remove, x, y)) return 2;
+    if (inside(r_mode, x, y)) return 3;
+    if (inside(r_toggle, x, y)) return 4;
+    if (inside(r_sim, x, y)) return 5;
+    if (inside(r_theme, x, y)) return 6;
+    if (inside(r_min, x, y)) return 7;
+    if (inside(r_close, x, y)) return 8;
+    if (inside(r_preview, x, y)) return 9;
+    return -1;
+}
+
+static RectI HoverRect(int idx) {
+    RectI empty = {0, 0, 0, 0};
+    if (idx == 0) return r_pick;
+    if (idx == 1) return r_apply;
+    if (idx == 2) return r_remove;
+    if (idx == 3) return r_mode;
+    if (idx == 4) return r_toggle;
+    if (idx == 5) return r_sim;
+    if (idx == 6) return r_theme;
+    if (idx == 7) return r_min;
+    if (idx == 8) return r_close;
+    if (idx == 9) return r_preview;
+    return empty;
+}
+
+static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+    case WM_CREATE:
+        g_hwnd = h;
+        DragAcceptFiles(h, TRUE);
+        SetWindowRgn(h, CreateRoundRectRgn(0, 0, W + 1, H + 1, 36, 36), TRUE);
+        LoadSaved();
+        return 0;
+
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+
+        /* duplo buffer: desenha tudo fora da tela e copia de uma vez (sem piscar) */
+        HDC mem = CreateCompatibleDC(hdc);
+        HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+        HBITMAP old = (HBITMAP)SelectObject(mem, bmp);
+        Paint(mem);
+        BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+
+        EndPaint(h, &ps);
+        return 0;
+    }
+
+    case WM_NCHITTEST: {
+        POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        ScreenToClient(h, &pt);
+        if (pt.y < 62 && HitTest(pt.x, pt.y) < 0) return HTCAPTION;
+        return DefWindowProc(h, msg, wParam, lParam);
+    }
+
+    case WM_MOUSEMOVE: {
+        int idx = HitTest(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+        if (idx != g_hover) {
+            RectI a = HoverRect(g_hover), b = HoverRect(idx);
+            if (a.w > 0) { RECT rc = {a.x, a.y, a.x + a.w, a.y + a.h}; InvalidateRect(h, &rc, FALSE); }
+            if (b.w > 0) { RECT rc = {b.x, b.y, b.x + b.w, b.y + b.h}; InvalidateRect(h, &rc, FALSE); }
+            g_hover = idx;
+        }
+        return 0;
+    }
+
+    case WM_LBUTTONDOWN: {
+        int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
+        int idx = HitTest(x, y);
+        if (idx == 0) Pick();
+        else if (idx == 1) Apply();
+        else if (idx == 2) Remove();
+        else if (idx == 3) {
+            g_mode = (g_mode + 1) % 3;
+            Refit();
+            const wchar_t *modes[] = {L"PREENCHER", L"AJUSTAR", L"ESTICAR"};
+            wsprintfW(statusw_global, L"Modo de ajuste: %s", modes[g_mode]);
+            WideCharToMultiByte(CP_UTF8, 0, statusw_global, -1, g_status, 256, NULL, NULL);
+            g_statusError = 0;
+            InvalidateRect(h, NULL, FALSE);
+        }
+        else if (idx == 4) {
+            g_dark = !g_dark; Refit();
+            strcpy(g_status, g_dark ? "Escurecimento ativado para temas escuros." : "Escurecimento desativado.");
+            g_statusError = 0; InvalidateRect(h, NULL, FALSE);
+        }
+        else if (idx == 5) { g_simulate = !g_simulate; InvalidateRect(h, NULL, FALSE); }
+        else if (idx == 6) {
+            g_themeDark = !g_themeDark;
+            strcpy(g_status, g_themeDark ? "Tema escuro ativado." : "Tema claro ativado.");
+            g_statusError = 0; InvalidateRect(h, NULL, FALSE);
+        }
+        else if (idx == 7) ShowWindow(h, SW_MINIMIZE);
+        else if (idx == 8) PostQuitMessage(0);
+        else if (idx == 9) Pick();
+        return 0;
+    }
+
+    case WM_DROPFILES: {
+        HDROP drop = (HDROP)wParam;
+        wchar_t file[MAX_PATH];
+        if (DragQueryFileW(drop, 0, file, MAX_PATH)) LoadImageFile(file);
+        DragFinish(drop);
+        return 0;
+    }
+
+    case WM_KEYDOWN:
+        if (wParam == VK_ESCAPE) PostQuitMessage(0);
+        else if (wParam == VK_RETURN) Apply();
+        else if (wParam == 'O' && (GetKeyState(VK_CONTROL) & 0x8000)) Pick();
+        return 0;
+
+    case WM_DESTROY:
+        if (g_source) GdipDisposeImage(g_source);
+        if (g_sourcePixels) CoTaskMemFree(g_sourcePixels);
+        if (g_fitted) GdipDisposeImage(g_fitted);
+        GdiplusShutdown(g_gdi);
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProc(h, msg, wParam, lParam);
+}
+
+static void DetectWindowsTheme(void) {
+    HKEY key = NULL;
+    DWORD value = 1, type = 0, size = sizeof(value);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            0, KEY_READ, &key) == ERROR_SUCCESS) {
+        LONG status = RegQueryValueExW(key, L"AppsUseLightTheme", NULL, &type, (BYTE *)&value, &size);
+        if (status != ERROR_SUCCESS || type != REG_DWORD) {
+            size = sizeof(value); type = 0;
+            status = RegQueryValueExW(key, L"SystemUsesLightTheme", NULL, &type, (BYTE *)&value, &size);
+        }
+        if (status == ERROR_SUCCESS && type == REG_DWORD)
+            g_themeDark = value == 0;
+        RegCloseKey(key);
+    }
+}
+
+/* ---------- recursos embutidos (exe unico) ---------- */
+static int FileExistsW(const wchar_t *p);
+
+static int ExtractResource(const wchar_t *name, const wchar_t *target) {
+    HRSRC res = FindResourceW(NULL, name, RT_RCDATA);
+    if (!res) return 0;
+    DWORD size = SizeofResource(NULL, res);
+    HGLOBAL mem = LoadResource(NULL, res);
+    void *data = mem ? LockResource(mem) : NULL;
+    if (!data || !size) return 0;
+    HANDLE f = CreateFileW(target, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    DWORD put = 0;
+    int ok = WriteFile(f, data, size, &put, NULL) && put == size;
+    CloseHandle(f);
+    return ok;
+}
+
+static void ExtractEmbedded(void) {
+    wchar_t p[MAX_PATH];
+    JoinPath(p, g_exeDir, L"libwebp.dll");
+    if (!FileExistsW(p)) ExtractResource(L"WEBP_DLL", p);
+    JoinPath(p, g_exeDir, L"libsharpyuv.dll");
+    if (!FileExistsW(p)) ExtractResource(L"SHARPYUV_DLL", p);
+    JoinPath(p, g_exeDir, L"LEIA-ME.txt");
+    if (!FileExistsW(p)) ExtractResource(L"GUIDE_TXT", p);
+
+    wchar_t dist[MAX_PATH];
+    JoinPath(dist, g_exeDir, L"dist");
+    CreateDirectoryW(dist, NULL);
+    JoinPath(p, dist, L"gui-experimental.cjs");
+    if (!FileExistsW(p)) ExtractResource(L"BUNDLE_JS", p);
+}
+
+/* ---------- atualizacao via GitHub ---------- */
+static int JsonString(const char *json, const char *key, char *out, size_t cap) {
+    char needle[128];
+    _snprintf(needle, sizeof(needle) - 1, "\"%s\"", key);
+    needle[sizeof(needle) - 1] = 0;
+    char *p = strstr(json, needle);
+    if (!p) return 0;
+    p = strchr(p, ':');
+    if (!p) return 0;
+    while (*p && (*p == ':' || *p == ' ' || *p == '\t')) p++;
+    if (*p != '"') return 0;
+    p++;
+    size_t n = 0;
+    while (*p && *p != '"' && n + 1 < cap) { out[n++] = *p++; }
+    out[n] = 0;
+    return n > 0;
+}
+
+static char *HttpGet(const wchar_t *url, DWORD *outLen) {
+    HINTERNET net = InternetOpenW(L"OpenCodeWallpaper-Updater", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
+    if (!net) return NULL;
+    DWORD to = 8000;
+    InternetSetOptionW(net, INTERNET_OPTION_CONNECT_TIMEOUT, &to, sizeof(to));
+    InternetSetOptionW(net, INTERNET_OPTION_RECEIVE_TIMEOUT, &to, sizeof(to));
+    HINTERNET req = InternetOpenUrlW(net, url, NULL, 0,
+        INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_PRAGMA_NOCACHE, 0);
+    if (!req) { InternetCloseHandle(net); return NULL; }
+
+    size_t cap = 65536, used = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) { InternetCloseHandle(req); InternetCloseHandle(net); return NULL; }
+    for (;;) {
+        if (used + 8192 > cap) {
+            cap *= 2;
+            char *tmp = (char *)realloc(buf, cap);
+            if (!tmp) break;
+            buf = tmp;
+        }
+        DWORD got = 0;
+        if (!InternetReadFile(req, buf + used, (DWORD)(cap - used - 1), &got) || got == 0) break;
+        used += got;
+    }
+    buf[used] = 0;
+    if (outLen) *outLen = used;
+    InternetCloseHandle(req);
+    InternetCloseHandle(net);
+    return buf;
+}
+
+static int VersionNewer(const char *tag, const char *current) {
+    const char *a = tag;
+    while (*a == 'v' || *a == 'V' || *a == ' ') a++;
+    while (*current == 'v' || *current == 'V' || *current == ' ') current++;
+    return strcmp(a, current) > 0;
+}
+
+static void CheckForUpdates(void) {
+    wchar_t repo[MAX_PATH] = UPDATE_REPO;
+    GetEnvironmentVariableW(L"OPENCODE_WALLPAPER_REPO", repo, MAX_PATH);
+    if (!repo[0] || wcsstr(repo, L"/") == NULL) return; /* sem repo configurado: nao procura */
+
+    wchar_t url[1024];
+    _snwprintf(url, 1023, L"https://api.github.com/repos/%s/releases/latest", repo);
+    url[1023] = 0;
+    DWORD n = 0;
+    char *json = HttpGet(url, &n);
+    if (!json) return;
+
+    char tag[64] = "", asset[512] = "";
+    if (!JsonString(json, "tag_name", tag, sizeof(tag))) { free(json); return; }
+    if (!VersionNewer(tag, "1.0.0")) { free(json); return; }
+
+    /* localizar o asset TrocarFundo.exe e o seu browser_download_url */
+    char *p = json;
+    int found = 0;
+    while ((p = strstr(p, "TrocarFundo.exe")) != NULL) {
+        char *u = strstr(p, "browser_download_url");
+        if (u && u - p < 600) {
+            if (JsonString(u, "browser_download_url", asset, sizeof(asset))) { found = 1; break; }
+        }
+        p += 15;
+    }
+    free(json);
+    if (!found || !asset[0]) return;
+
+    wchar_t assetW[1024];
+    MultiByteToWideChar(CP_UTF8, 0, asset, -1, assetW, 1024);
+    DWORD bytes = 0;
+    char *data = HttpGet(assetW, &bytes);
+    if (!data || bytes < 2048) { free(data); return; }
+
+    wchar_t newExe[MAX_PATH], curExe[MAX_PATH];
+    GetModuleFileNameW(NULL, curExe, MAX_PATH);
+    JoinPath(newExe, g_exeDir, L"TrocarFundo.new.exe");
+    HANDLE f = CreateFileW(newExe, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        DWORD put = 0;
+        WriteFile(f, data, bytes, &put, NULL);
+        CloseHandle(f);
+        if (put == bytes) {
+            /* Renomear o exe em execução é permitido no Windows: troca atómica sem script nem cmd. */
+            wchar_t oldExe[MAX_PATH];
+            wcsncpy(oldExe, curExe, MAX_PATH - 8);
+            oldExe[MAX_PATH - 8] = 0;
+            wcsncat(oldExe, L".old", MAX_PATH - wcslen(oldExe) - 1);
+            DeleteFileW(oldExe);
+            if (MoveFileW(curExe, oldExe) && MoveFileW(newExe, curExe)) {
+                ShellExecuteW(NULL, L"open", curExe, NULL, NULL, SW_SHOWNORMAL);
+                PostQuitMessage(0);
+            }
+        }
+    }
+    free(data);
+}
+
+static int FileExistsW(const wchar_t *p) {
+    return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
+}
+
+static int DirExistsW(const wchar_t *p) {
+    DWORD a = GetFileAttributesW(p);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static void AddPluginEntry(const wchar_t *configFile, const wchar_t *pluginDir) {
+    char json[16384];
+    size_t n = 0;
+    FILE *f = _wfopen(configFile, L"rb");
+    if (f) { n = fread(json, 1, sizeof(json) - 1, f); fclose(f); }
+    json[n] = 0;
+    if (strstr(json, "opencode-wallpaper")) return; /* já registado */
+
+    char entry[MAX_PATH * 2];
+    wchar_t forward[MAX_PATH];
+    wcsncpy(forward, pluginDir, MAX_PATH - 1);
+    forward[MAX_PATH - 1] = 0;
+    ToForward(forward);
+    int m = WideCharToMultiByte(CP_UTF8, 0, forward, -1, entry, MAX_PATH * 2 - 1, NULL, NULL);
+    if (m <= 0) return;
+    entry[m] = 0;
+
+    char addition[MAX_PATH * 2 + 64];
+    _snprintf(addition, sizeof(addition) - 1, "\"plugins\": [\"%s\"]", entry);
+    addition[sizeof(addition) - 1] = 0;
+
+    char *close = strrchr(json, '}');
+    if (!close) {
+        char out[2048];
+        _snprintf(out, sizeof(out) - 1, "{\n  \"plugins\": [\"%s\"]\n}\n", entry);
+        out[sizeof(out) - 1] = 0;
+        FILE *o = _wfopen(configFile, L"wb");
+        if (o) { fwrite(out, 1, strlen(out), o); fclose(o); }
+        return;
+    }
+    char *openBrace = strchr(json, '{');
+    int empty = openBrace && close == openBrace + 1;
+    char out[20000];
+    _snprintf(out, sizeof(out) - 1, "%.*s%s%s%s", (int)(close - json), json,
+              empty ? "" : ",", "\n  ", addition);
+    strncat(out, "\n}\n", sizeof(out) - strlen(out) - 1);
+    out[sizeof(out) - 1] = 0;
+    FILE *o = _wfopen(configFile, L"wb");
+    if (o) { fwrite(out, 1, strlen(out), o); fclose(o); }
+}
+
+static void ResolveLocations(void) {
+    GetModuleFileNameW(NULL, g_exeDir, MAX_PATH);
+    wchar_t *slash = wcsrchr(g_exeDir, L'\\');
+    if (slash) *slash = 0;
+
+    /* extrair tudo o que está dentro do exe (pacote de ficheiro unico) */
+    ExtractEmbedded();
+
+    /* 1) diretório de configuração do OpenCode */
+    wchar_t cfg[MAX_PATH] = L"";
+    const wchar_t *xdg = _wgetenv(L"XDG_CONFIG_HOME");
+    if (xdg && xdg[0]) JoinPath(cfg, xdg, L"opencode"); // usar mesmo que ainda nao exista
+    if (!cfg[0]) {
+        wchar_t home[MAX_PATH];
+        GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
+        JoinPath(cfg, home, L".config\\opencode");
+    }
+    if (!cfg[0]) {
+        wchar_t appdata[MAX_PATH];
+        GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
+        JoinPath(cfg, appdata, L"opencode");
+    }
+
+    /* 2) ler o plugin registado no opencode.json */
+    wchar_t cfgJson[MAX_PATH];
+    JoinPath(cfgJson, cfg, L"opencode.json");
+    int foundDir = 0;
+    FILE *f = _wfopen(cfgJson, L"rb");
+    if (f) {
+        char json[16384];
+        size_t n = fread(json, 1, sizeof(json) - 1, f);
+        fclose(f);
+        json[n] = 0;
+        char *key = strstr(json, "opencode-wallpaper");
+        if (key) {
+            char *p = key;
+            while (p > json && *p != '"') p--;
+            if (*p == '"' && p < key) {
+                char *end = strchr(p + 1, '"');
+                if (end && end > p + 1) {
+                    char value[2048];
+                    size_t len = (size_t)(end - p - 1);
+                    if (len < sizeof(value)) {
+                        memcpy(value, p + 1, len);
+                        value[len] = 0;
+                        wchar_t wide[MAX_PATH];
+                        if (MultiByteToWideChar(CP_UTF8, 0, value, -1, wide, MAX_PATH) > 0 &&
+                            (wide[0] == L'D' || wide[0] == L'C' || wide[0] == L'E' || wide[0] == L'/')) {
+                            for (wchar_t *q = wide; *q; q++) if (*q == L'/') *q = L'\\';
+                            wcsncpy(g_pluginDir, wide, MAX_PATH - 1);
+                            g_pluginDir[MAX_PATH - 1] = 0;
+                            foundDir = 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /* 3) se não há plugin registado, usar a pasta do exe como origem e instalar */
+    if (!foundDir || !DirExistsW(g_pluginDir)) {
+        wchar_t probe[MAX_PATH];
+        JoinPath(probe, g_exeDir, L"dist\\gui-experimental.cjs");
+        if (FileExistsW(probe)) {
+            wcsncpy(g_pluginDir, g_exeDir, MAX_PATH - 1);
+            g_pluginDir[MAX_PATH - 1] = 0;
+        } else {
+            wchar_t def[MAX_PATH];
+            JoinPath(def, cfg, L"plugins\\opencode-wallpaper");
+            wcsncpy(g_pluginDir, def, MAX_PATH - 1);
+            g_pluginDir[MAX_PATH - 1] = 0;
+        }
+    }
+
+    /* 4) garantir que a pasta de destino existe e copiar o pacote */
+    wchar_t target[MAX_PATH];
+    if (foundDir && DirExistsW(g_pluginDir)) {
+        wcsncpy(target, g_pluginDir, MAX_PATH - 1);
+    } else {
+        JoinPath(target, cfg, L"plugins\\opencode-wallpaper");
+        wcsncpy(g_pluginDir, target, MAX_PATH - 1);
+        g_pluginDir[MAX_PATH - 1] = 0;
+    }
+    CreateDirectoryW(cfg, NULL);
+    wchar_t pluginsDir[MAX_PATH];
+    JoinPath(pluginsDir, cfg, L"plugins");
+    CreateDirectoryW(pluginsDir, NULL);
+    wchar_t dist[MAX_PATH];
+    JoinPath(dist, target, L"dist");
+    CreateDirectoryW(target, NULL);
+    CreateDirectoryW(dist, NULL);
+
+    wchar_t from[MAX_PATH], to[MAX_PATH];
+    JoinPath(from, g_exeDir, L"dist\\gui-experimental.cjs");
+    JoinPath(to, dist, L"gui-experimental.cjs");
+    if (!FileExistsW(to)) CopyOne(from, to);
+
+    const wchar_t *files[] = { L"libwebp.dll", L"libsharpyuv.dll", L"TrocarFundo.exe", L"LEIA-ME.txt" };
+    for (int i = 0; i < 4; i++) {
+        JoinPath(from, g_exeDir, files[i]);
+        JoinPath(to, target, files[i]);
+        if (!FileExistsW(to)) CopyOne(from, to);
+    }
+    AddPluginEntry(cfgJson, target);
+    if (!foundDir) g_installedNow = 1;
+
+    JoinPath(g_fitFile, g_pluginDir, L"wallpaper-fit.png");
+    JoinPath(g_stateFile, g_pluginDir, L"wallpaper.txt");
+    JoinPath(g_sourceFile, g_pluginDir, L"wallpaper-source.txt");
+    JoinPath(g_bundleFile, g_pluginDir, L"dist\\gui-experimental.cjs");
+}
+
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmd, int show) {
+    (void)prev; (void)cmd; (void)show;
+
+    SetProcessDPIAware();
+    {
+        wchar_t self[MAX_PATH], old[MAX_PATH];
+        GetModuleFileNameW(NULL, self, MAX_PATH);
+        wcsncpy(old, self, MAX_PATH - 8); old[MAX_PATH - 8] = 0;
+        wcsncat(old, L".old", MAX_PATH - wcslen(old) - 1);
+        DeleteFileW(old);
+    }
+    ResolveLocations();
+    CheckForUpdates();
+    if (g_installedNow) {
+        strcpy(g_status, "Pacote instalado na pasta do OpenCode. Recarregue o app uma vez.");
+    }
+    DetectWindowsTheme();
+    HRESULT comStatus = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    GdiplusStartupInput input;
+    input.GdiplusVersion = 1;
+    input.DebugEventCallback = NULL;
+    input.SuppressBackgroundThread = FALSE;
+    input.SuppressExternalCodecs = FALSE;
+    GdiplusStartup(&g_gdi, &input, NULL);
+
+    hFontSmall  = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    hFontTiny   = CreateFontW(-11, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    hFontBold   = CreateFontW(-15, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    hFontTitle  = CreateFontW(-26, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    hFontNote   = CreateFontW(-13, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+
+    DetectResolution();
+
+    WNDCLASSW wc;
+    ZeroMemory(&wc, sizeof(wc));
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = hInst;
+    wc.lpszClassName = L"WallpaperStudioC";
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+    RegisterClassW(&wc);
+
+    g_hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_COMPOSITED, L"WallpaperStudioC",
+        L"OpenCode - Estudio de Fundo", WS_POPUP | WS_VISIBLE,
+        (GetSystemMetrics(SM_CXSCREEN) - W) / 2, (GetSystemMetrics(SM_CYSCREEN) - H) / 2,
+        W, H, NULL, NULL, hInst, NULL);
+
+    MSG msg;
+    while (GetMessage(&msg, NULL, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+    }
+    if (SUCCEEDED(comStatus)) CoUninitialize();
+    return 0;
+}
