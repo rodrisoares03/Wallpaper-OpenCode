@@ -115,6 +115,7 @@ static int ConvertVideoToWebP(const wchar_t *input, wchar_t *outPath);
 
 typedef struct { wchar_t path[MAX_PATH]; } VideoJob;
 static int g_converting = 0;
+static int g_applyPending = 0;
 
 static DWORD WINAPI VideoThread(LPVOID param) {
     VideoJob *job = (VideoJob *)param;
@@ -745,11 +746,8 @@ static void LoadImageFile(const wchar_t *path) {
             return;
         }
         if (!g_previewFile[0]) JoinPath(g_previewFile, g_pluginDir, L"video-preview.jpg");
-        if (ExtractFirstFrame(actual, g_previewFile) && SetPreviewFrom(g_previewFile))
-            ShowToast(L"Pré-visualização", L"Primeira frame pronta — a converter o vídeo...", 1);
-        else
-            ShowToast(L"A converter vídeo", L"A gerar animação WebP em segundo plano.", 1);
-        strcpy(g_status, "A converter vídeo. Clique em Aplicar fundo quando terminar.");
+        if (ExtractFirstFrame(actual, g_previewFile)) SetPreviewFrom(g_previewFile);
+        strcpy(g_status, "Pré-visualização pronta. Clique em Aplicar fundo.");
         g_statusError = 0;
         g_converting = 1;
         VideoJob *job = (VideoJob *)malloc(sizeof(VideoJob));
@@ -814,7 +812,8 @@ static void Pick(void) {
 
 static void Apply(void) {
     if (g_converting) {
-        ShowToast(L"A converter vídeo", L"Aguarde a conclusão da conversão.", 1);
+        /* Aplicar assim que a conversão terminar, sem popup nem aviso. */
+        g_applyPending = 1;
         return;
     }
     if (!g_fitted) {
@@ -1306,14 +1305,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
                 g_sourcePath[MAX_PATH - 1] = 0;
                 WriteUtf8File(g_sourceFile, g_sourcePath);
                 AddHistory(g_sourcePath);
-                strcpy(g_status, "Animação pronta. Clique em Aplicar fundo.");
+                strcpy(g_status, g_applyPending ? "Vídeo aplicado." : "Animação pronta. Clique em Aplicar fundo.");
                 g_statusError = 0;
-                ShowToast(L"Vídeo pronto", L"Pré-visualização atualizada. Clique em Aplicar fundo.", 0);
+                if (g_applyPending) {
+                    g_applyPending = 0;
+                    SaveFitted();
+                }
             }
         } else {
             strcpy(g_status, "Não foi possível converter o vídeo.");
             g_statusError = 1;
-            ShowToast(L"Erro no vídeo", L"Não foi possível converter este ficheiro.", 2);
+            g_applyPending = 0;
         }
         if (job) free(job);
         InvalidateRect(h, NULL, FALSE);
