@@ -94,6 +94,7 @@ static int g_darkLevel = 1;
 static int g_videoFps = 12;
 static int g_videoScale = 960;
 static wchar_t g_settingsFile[MAX_PATH] = L"";
+static wchar_t g_previewFile[MAX_PATH] = L"";
 static int g_themeSync = 0;
 static int g_winThemeDark = -1;
 static ARGB g_accent = (ARGB)0xFF7060F8;
@@ -652,9 +653,68 @@ static int ConvertVideoToWebP(const wchar_t *input, wchar_t *outPath) {
     return code == 0 && size > 2048;
 }
 
-static void LoadImageFile(const wchar_t *path) {
+/* Mostra uma imagem/vídeo na prévia sem gravar o estado do fundo. */
+static int SetPreviewFrom(const wchar_t *path) {
     GpImage *img = NULL;
-    BYTE *imagePixels = NULL;
+    BYTE *pixels = NULL;
+    const wchar_t *ext = wcsrchr(path, L'.');
+    int isWebP = ext && (_wcsicmp(ext, L".webp") == 0);
+    int loaded = 0;
+
+    if (isWebP) loaded = SUCCEEDED(LoadWebPWithDll(path, &img, &pixels));
+    if (!loaded && GdipLoadImageFromFile(path, &img) == Ok) loaded = 1;
+    if (!loaded && FAILED(LoadImageWithWIC(path, &img, &pixels))) return 0;
+
+    if (g_source) GdipDisposeImage(g_source);
+    if (g_sourcePixels) CoTaskMemFree(g_sourcePixels);
+    g_sourcePixels = pixels;
+    g_source = img;
+    ExtractAccent();
+    g_animated = ext && (_wcsicmp(ext, L".gif") == 0 || _wcsicmp(ext, L".webp") == 0);
+    if (g_animated)
+        JoinPath(g_animFile, g_pluginDir, isWebP ? L"wallpaper-anim.webp" : L"wallpaper-anim.gif");
+    Refit();
+    return 1;
+}
+
+/* Primeira frame de um vídeo, para a prévia aparecer logo. */
+static int ExtractFirstFrame(const wchar_t *input, const wchar_t *out) {
+    wchar_t ff[MAX_PATH];
+    JoinPath(ff, g_pluginDir, L"ffmpeg.exe");
+    if (!FileExistsW(ff)) ExtractResource(L"FFMPEG_EXE", ff);
+    DeleteFileW(out);
+
+    wchar_t cmd[8192];
+    _snwprintf(cmd, 8191,
+        L"\"%s\" -y -hide_banner -loglevel error -i \"%s\" -frames:v 1 -vf scale=960:-1 -q:v 2 \"%s\"",
+        ff, input, out);
+    cmd[8191] = 0;
+
+    HANDLE hNul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof(si));
+    ZeroMemory(&pi, sizeof(pi));
+    si.cb = sizeof(si);
+    if (hNul != INVALID_HANDLE_VALUE) {
+        si.dwFlags |= STARTF_USESTDHANDLES;
+        si.hStdOutput = hNul;
+        si.hStdError = hNul;
+    }
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, hNul != INVALID_HANDLE_VALUE,
+                        CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        if (hNul != INVALID_HANDLE_VALUE) CloseHandle(hNul);
+        return 0;
+    }
+    WaitForSingleObject(pi.hProcess, 10000);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    if (hNul != INVALID_HANDLE_VALUE) CloseHandle(hNul);
+    return FileExistsW(out);
+}
+
+static void LoadImageFile(const wchar_t *path) {
     wchar_t actual[MAX_PATH];
     wcsncpy(actual, path, MAX_PATH - 1);
     actual[MAX_PATH - 1] = 0;
@@ -669,54 +729,37 @@ static void LoadImageFile(const wchar_t *path) {
             ShowToast(L"A converter", L"Já há um vídeo a ser processado.", 1);
             return;
         }
+        if (!g_previewFile[0]) JoinPath(g_previewFile, g_pluginDir, L"video-preview.jpg");
+        if (ExtractFirstFrame(actual, g_previewFile) && SetPreviewFrom(g_previewFile))
+            ShowToast(L"Pré-visualização", L"Primeira frame pronta — a converter o vídeo...", 1);
+        else
+            ShowToast(L"A converter vídeo", L"A gerar animação WebP em segundo plano.", 1);
+        strcpy(g_status, "A converter vídeo. Clique em Aplicar fundo quando terminar.");
+        g_statusError = 0;
         g_converting = 1;
         VideoJob *job = (VideoJob *)malloc(sizeof(VideoJob));
         if (!job) { g_converting = 0; return; }
         wcsncpy(job->path, actual, MAX_PATH - 1);
         job->path[MAX_PATH - 1] = 0;
         CreateThread(NULL, 0, VideoThread, job, 0, NULL);
-        ShowToast(L"A converter vídeo", L"A gerar animação WebP — a app continua responsiva.", 1);
+        InvalidateRect(g_hwnd, NULL, FALSE);
         return; /* conclusão chega por WM_APP_VIDEO_DONE */
     }
 
-    const wchar_t *ext = wcsrchr(actual, L'.');
-    int isWebP = ext && (_wcsicmp(ext, L".webp") == 0);
-    int loaded = 0;
-    if (isWebP) loaded = SUCCEEDED(LoadWebPWithDll(actual, &img, &imagePixels));
-    if (!loaded && GdipLoadImageFromFile(actual, &img) == Ok) loaded = 1;
-    if (!loaded) {
-        if (FAILED(LoadImageWithWIC(actual, &img, &imagePixels))) {
-            strcpy(g_status, "Formato nao reconhecido. Use PNG, JPG, WEBP, GIF, MP4 ou BMP.");
-            g_statusError = 1;
-            InvalidateRect(g_hwnd, NULL, FALSE);
-            return;
-        }
+    if (!SetPreviewFrom(actual)) {
+        strcpy(g_status, "Formato nao reconhecido. Use PNG, JPG, WEBP, GIF, MP4 ou BMP.");
+        g_statusError = 1;
+        InvalidateRect(g_hwnd, NULL, FALSE);
+        return;
     }
-    if (g_source) GdipDisposeImage(g_source);
-    if (g_sourcePixels) CoTaskMemFree(g_sourcePixels);
-    g_sourcePixels = imagePixels;
-    g_source = img;
-    ExtractAccent();
+
     wcsncpy(g_sourcePath, actual, MAX_PATH - 1);
     g_sourcePath[MAX_PATH - 1] = 0;
-
-    g_animated = ext && (_wcsicmp(ext, L".gif") == 0 || _wcsicmp(ext, L".webp") == 0);
-    if (g_animated)
-        JoinPath(g_animFile, g_pluginDir, isWebP ? L"wallpaper-anim.webp" : L"wallpaper-anim.gif");
-
     WriteUtf8File(g_sourceFile, actual);
     AddHistory(actual);
-    Refit();
-    /* Aplicar imediatamente: pré-visualização e fundo mudam logo ao escolher. */
-    SaveFitted();
-    strcpy(g_status, g_animated ? "Animação aplicada ao OpenCode." : "Imagem aplicada ao OpenCode.");
+    strcpy(g_status, g_animated ? "Animação pronta. Clique em Aplicar fundo." : "Imagem pronta. Clique em Aplicar fundo.");
     g_statusError = 0;
-    if (isVideo) {
-        ShowToast(L"Vídeo aplicado", L"Animação WebP pronta e enviada ao OpenCode.", 0);
-        NotifyWindows(L"OpenCode Wallpaper", L"Vídeo aplicado como fundo.");
-    }
-    else if (g_animated) ShowToast(L"Animação aplicada", L"GIF/WebP animado a rodar como fundo.", 0);
-    else ShowToast(L"Imagem aplicada", L"Pré-visualização e fundo atualizados.", 0);
+    ShowToast(L"Pré-visualização", L"Imagem pronta. Clique em Aplicar fundo para mudar o fundo.", 1);
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
 
@@ -755,6 +798,10 @@ static void Pick(void) {
 }
 
 static void Apply(void) {
+    if (g_converting) {
+        ShowToast(L"A converter vídeo", L"Aguarde a conclusão da conversão.", 1);
+        return;
+    }
     if (!g_fitted) {
         strcpy(g_status, "Escolha uma imagem antes de aplicar.");
         g_statusError = 1;
@@ -1239,8 +1286,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
         VideoJob *job = (VideoJob *)lParam;
         g_converting = 0;
         if (wParam) {
-            LoadImageFile(g_animFile);
-            SaveFitted();
+            if (SetPreviewFrom(g_animFile)) {
+                wcsncpy(g_sourcePath, g_animFile, MAX_PATH - 1);
+                g_sourcePath[MAX_PATH - 1] = 0;
+                WriteUtf8File(g_sourceFile, g_sourcePath);
+                AddHistory(g_sourcePath);
+                strcpy(g_status, "Animação pronta. Clique em Aplicar fundo.");
+                g_statusError = 0;
+                ShowToast(L"Vídeo pronto", L"Pré-visualização atualizada. Clique em Aplicar fundo.", 0);
+            }
         } else {
             strcpy(g_status, "Não foi possível converter o vídeo.");
             g_statusError = 1;
@@ -2031,6 +2085,7 @@ static void ResolveLocations(void) {
     JoinPath(g_historyFile, g_pluginDir, L"wallpaper-history.txt");
     JoinPath(g_animFile, g_pluginDir, L"wallpaper-anim.gif");
     JoinPath(g_settingsFile, g_pluginDir, L"settings.txt");
+    JoinPath(g_previewFile, g_pluginDir, L"video-preview.jpg");
     LoadHistory();
     LoadSettings();
     SaveSettings();
