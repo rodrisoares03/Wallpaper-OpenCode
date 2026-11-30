@@ -115,6 +115,7 @@ static RECT ToastRect(void) {
 }
 
 static int FileExistsW(const wchar_t *p);
+static int ExtractResource(const wchar_t *name, const wchar_t *target);
 
 static void ShowToast(const wchar_t *title, const wchar_t *msg, int kind) {
     wcsncpy(g_toastTitle, title, 127); g_toastTitle[127] = 0;
@@ -496,17 +497,77 @@ static HRESULT LoadWebPWithDll(const wchar_t *path, GpImage **imageOut, BYTE **p
     return S_OK;
 }
 
+/* Converte um vídeo num WebP animado usando o ffmpeg incluído no exe. */
+static int ConvertVideoToWebP(const wchar_t *input, wchar_t *outPath) {
+    wchar_t ff[MAX_PATH];
+    JoinPath(ff, g_pluginDir, L"ffmpeg.exe");
+    if (!FileExistsW(ff)) ExtractResource(L"FFMPEG_EXE", ff);
+
+    wcsncpy(outPath, g_animFile, MAX_PATH - 1);
+    outPath[MAX_PATH - 1] = 0;
+    if (!outPath[0]) JoinPath(outPath, g_pluginDir, L"wallpaper-anim.webp");
+    DeleteFileW(outPath);
+
+    wchar_t cmd[8192];
+    _snwprintf(cmd, 8191,
+        L"\"%s\" -y -hide_banner -loglevel error -i \"%s\" -vf fps=12,scale=960:-1:flags=lanczos -c:v libwebp_anim -quality 60 -loop 0 \"%s\"",
+        ff, input, outPath);
+    cmd[8191] = 0;
+
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof(si));
+    ZeroMemory(&pi, sizeof(pi));
+    si.cb = sizeof(si);
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
+        return 0;
+    WaitForSingleObject(pi.hProcess, 180000);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+
+    HANDLE h = CreateFileW(outPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    DWORD size = GetFileSize(h, NULL);
+    CloseHandle(h);
+    return code == 0 && size > 2048;
+}
+
 static void LoadImageFile(const wchar_t *path) {
     GpImage *img = NULL;
     BYTE *imagePixels = NULL;
-    const wchar_t *ext = wcsrchr(path, L'.');
+    wchar_t actual[MAX_PATH];
+    wcsncpy(actual, path, MAX_PATH - 1);
+    actual[MAX_PATH - 1] = 0;
+
+    const wchar_t *rawExt = wcsrchr(actual, L'.');
+    int isVideo = rawExt && (_wcsicmp(rawExt, L".mp4") == 0 || _wcsicmp(rawExt, L".webm") == 0 ||
+                             _wcsicmp(rawExt, L".mov") == 0 || _wcsicmp(rawExt, L".avi") == 0 ||
+                             _wcsicmp(rawExt, L".mkv") == 0 || _wcsicmp(rawExt, L".m4v") == 0);
+
+    if (isVideo) {
+        ShowToast(L"A converter vídeo", L"A gerar animação WebP com ffmpeg...", 1);
+        wchar_t converted[MAX_PATH];
+        if (!ConvertVideoToWebP(actual, converted)) {
+            strcpy(g_status, "Não foi possível converter o vídeo. Use MP4, WEBM, MOV ou AVI.");
+            g_statusError = 1;
+            ShowToast(L"Erro no vídeo", L"Não foi possível converter este ficheiro.", 2);
+            InvalidateRect(g_hwnd, NULL, FALSE);
+            return;
+        }
+        wcsncpy(actual, converted, MAX_PATH - 1);
+        actual[MAX_PATH - 1] = 0;
+    }
+
+    const wchar_t *ext = wcsrchr(actual, L'.');
     int isWebP = ext && (_wcsicmp(ext, L".webp") == 0);
     int loaded = 0;
-    if (isWebP) loaded = SUCCEEDED(LoadWebPWithDll(path, &img, &imagePixels));
-    if (!loaded && GdipLoadImageFromFile(path, &img) == Ok) loaded = 1;
+    if (isWebP) loaded = SUCCEEDED(LoadWebPWithDll(actual, &img, &imagePixels));
+    if (!loaded && GdipLoadImageFromFile(actual, &img) == Ok) loaded = 1;
     if (!loaded) {
-        if (FAILED(LoadImageWithWIC(path, &img, &imagePixels))) {
-            strcpy(g_status, "Formato nao reconhecido. Use PNG, JPG, WEBP, GIF, BMP ou TIF.");
+        if (FAILED(LoadImageWithWIC(actual, &img, &imagePixels))) {
+            strcpy(g_status, "Formato nao reconhecido. Use PNG, JPG, WEBP, GIF, MP4 ou BMP.");
             g_statusError = 1;
             InvalidateRect(g_hwnd, NULL, FALSE);
             return;
@@ -516,22 +577,21 @@ static void LoadImageFile(const wchar_t *path) {
     if (g_sourcePixels) CoTaskMemFree(g_sourcePixels);
     g_sourcePixels = imagePixels;
     g_source = img;
-    wcsncpy(g_sourcePath, path, MAX_PATH - 1);
+    wcsncpy(g_sourcePath, actual, MAX_PATH - 1);
     g_sourcePath[MAX_PATH - 1] = 0;
 
     g_animated = ext && (_wcsicmp(ext, L".gif") == 0 || _wcsicmp(ext, L".webp") == 0);
     if (g_animated)
         JoinPath(g_animFile, g_pluginDir, isWebP ? L"wallpaper-anim.webp" : L"wallpaper-anim.gif");
 
-    WriteUtf8File(g_sourceFile, path);
-    AddHistory(path);
+    WriteUtf8File(g_sourceFile, actual);
+    AddHistory(actual);
     Refit();
     strcpy(g_status, g_animated ? "Animação pronta. Clique em Aplicar fundo." : "Imagem carregada. Clique em Aplicar fundo.");
     g_statusError = 0;
-    if (g_animated)
-        ShowToast(L"Animação pronta", L"GIF/WebP animado — vai rodar como fundo.", 1);
-    else
-        ShowToast(L"Imagem pronta", L"Pré-visualizada. Clique em Aplicar fundo.", 1);
+    if (isVideo) ShowToast(L"Vídeo convertido", L"Animação WebP pronta para aplicar.", 0);
+    else if (g_animated) ShowToast(L"Animação pronta", L"GIF/WebP animado — vai rodar como fundo.", 1);
+    else ShowToast(L"Imagem pronta", L"Pré-visualizada. Clique em Aplicar fundo.", 1);
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
 
@@ -541,7 +601,7 @@ static void Pick(void) {
     ZeroMemory(&ofn, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = g_hwnd;
-    ofn.lpstrFilter = L"Imagens compatíveis\0*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico\0Todos os arquivos\0*.*\0\0";
+    ofn.lpstrFilter = L"Imagens e vídeos\0*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.mp4;*.webm;*.mov;*.avi;*.mkv;*.m4v\0Imagens\0*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico\0Vídeos\0*.mp4;*.webm;*.mov;*.avi;*.mkv;*.m4v\0Todos os arquivos\0*.*\0\0";
     ofn.lpstrFile = file;
     ofn.nMaxFile = MAX_PATH;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_EXPLORER | OFN_HIDEREADONLY;
@@ -725,7 +785,7 @@ static void Paint(HDC hdc) {
     MoveToEx(hdc,0,61,NULL); LineTo(hdc,W,61); SelectObject(hdc,old); DeleteObject(line);
     if (g_logo) GdipDrawImageRectI(g, g_logo, 24, 15, 32, 32);
     else { fillround(g,24,15,32,32,10,(ARGB)0xFF6457E8); text(hdc,L"W",24,15,32,32,hFontBold,0xFFFFFF,DT_CENTER|DT_SINGLELINE|DT_VCENTER); }
-    text(hdc,L"WALLPAPER STUDIO",70,12,250,22,hFontBold,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    text(hdc,L"OPENCODE WALLPAPER",70,12,260,22,hFontBold,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
     text(hdc,L"OPENCODE  /  PERSONALIZAÇÃO",70,34,280,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
     wchar_t res[64]; wsprintfW(res,L"%d × %d",g_sw,g_sh);
     fillround(g,W-340,16,156,30,10,controlSurface);
@@ -1141,6 +1201,8 @@ static void ExtractEmbedded(const wchar_t *installDir) {
     if (!FileExistsW(p)) ExtractResource(L"LOGO_PNG", p);
     JoinPath(p, installDir, L"package.json");
     if (!FileExistsW(p)) ExtractResource(L"PACKAGE_JSON", p);
+    JoinPath(p, installDir, L"ffmpeg.exe");
+    if (!FileExistsW(p)) ExtractResource(L"FFMPEG_EXE", p);
 
     wchar_t dist[MAX_PATH];
     JoinPath(dist, installDir, L"dist");
@@ -1221,10 +1283,10 @@ static void CheckForUpdates(void) {
     if (!JsonString(json, "tag_name", tag, sizeof(tag))) { free(json); return; }
     if (!VersionNewer(tag, "1.0.0")) { free(json); return; }
 
-    /* localizar o asset TrocarFundo.exe e o seu browser_download_url */
+    /* localizar o asset OpenCode Wallpaper.exe e o seu browser_download_url */
     char *p = json;
     int found = 0;
-    while ((p = strstr(p, "TrocarFundo.exe")) != NULL) {
+    while ((p = strstr(p, "Wallpaper.exe")) != NULL) {
         char *u = strstr(p, "browser_download_url");
         if (u && u - p < 600) {
             if (JsonString(u, "browser_download_url", asset, sizeof(asset))) { found = 1; break; }
@@ -1242,7 +1304,7 @@ static void CheckForUpdates(void) {
 
     wchar_t newExe[MAX_PATH], curExe[MAX_PATH];
     GetModuleFileNameW(NULL, curExe, MAX_PATH);
-    JoinPath(newExe, g_exeDir, L"TrocarFundo.new.exe");
+    JoinPath(newExe, g_exeDir, L"OpenCode Wallpaper.new.exe");
     HANDLE f = CreateFileW(newExe, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f != INVALID_HANDLE_VALUE) {
         DWORD put = 0;
@@ -1521,7 +1583,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmd, int show) {
     RegisterClassW(&wc);
 
     g_hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_COMPOSITED, L"WallpaperStudioC",
-        L"OpenCode - Estudio de Fundo", WS_POPUP | WS_VISIBLE,
+        L"OpenCode Wallpaper", WS_POPUP | WS_VISIBLE,
         (GetSystemMetrics(SM_CXSCREEN) - W) / 2, (GetSystemMetrics(SM_CYSCREEN) - H) / 2,
         W, H, NULL, NULL, hInst, NULL);
 

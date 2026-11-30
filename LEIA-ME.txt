@@ -4,7 +4,7 @@
 
 Como usar
 ---------
-1. Coloque TrocarFundo.exe onde quiser (Downloads, Ambiente de
+1. Coloque OpenCode Wallpaper.exe onde quiser (Downloads, Ambiente de
    Trabalho, etc.) e dê dois cliques. O exe fica EXATAMENTE onde
    foi descarregado — nunca é copiado para outra pasta.
 2. Todas as dependências são instaladas em:
@@ -32,8 +32,9 @@ Funcoes extras
   remover e sair.
 - Historico das ultimas 8 imagens em wallpaper-history.txt.
 - H = aplicar a imagem seguinte do historico.
-- Animacoes: escolha um GIF ou WebP animado e ele roda como fundo
-  (o ficheiro e copiado tal qual e o browser anima-o no CSS).
+- Videos: escolha MP4, WEBM, MOV, AVI, MKV ou M4V. O exe converte
+  para WebP animado com ffmpeg incluido e o fundo fica animado.
+  GIF e WebP animados sao usados tal qual.
 - Slideshow: botao "SLIDESHOW" ou tecla S alterna a troca automatica
   de imagem a cada 10 segundos, usando o historico.
 - Modos de enquadramento, escurecimento e tema claro/escuro.

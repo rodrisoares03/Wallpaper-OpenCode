@@ -3,6 +3,7 @@
 1             ICON   "vendor/app.ico"
 LOGO_PNG      RCDATA "vendor/logo.png"
 PACKAGE_JSON  RCDATA "vendor/install-package.json"
+FFMPEG_EXE    RCDATA "vendor/ffmpeg.exe"
 BUNDLE_JS     RCDATA "dist/gui-experimental.cjs"
 WEBP_DLL      RCDATA "vendor/libwebp.dll"
 SHARPYUV_DLL  RCDATA "vendor/libsharpyuv.dll"
@@ -26,10 +27,10 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName",      "OpenCode Wallpaper"
-            VALUE "FileDescription",  "OpenCode - Estudio de Fundo"
+            VALUE "FileDescription",  "OpenCode Wallpaper"
             VALUE "FileVersion",      "1.0.0"
-            VALUE "InternalName",     "TrocarFundo"
-            VALUE "OriginalFilename", "TrocarFundo.exe"
+            VALUE "InternalName",     "OpenCodeWallpaper"
+            VALUE "OriginalFilename", "OpenCode Wallpaper.exe"
             VALUE "ProductName",      "OpenCode Wallpaper"
             VALUE "ProductVersion",   "1.0.0"
         END

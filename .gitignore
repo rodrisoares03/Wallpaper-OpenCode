@@ -3,3 +3,7 @@ node_modules/
 *.log
 *.old
 .DS_Store
+
+# Binários grandes: publicados nas GitHub Releases, não no repositório
+*.exe
+source/vendor/ffmpeg.exe

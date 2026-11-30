@@ -10,12 +10,38 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Instalar MinGW (gcc + windres)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-binutils
+
+      - name: Descarregar ffmpeg
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile ffmpeg.zip
+          Expand-Archive -Path ffmpeg.zip -DestinationPath ffmpeg -Force
+          $ff = Get-ChildItem ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item $ff.FullName "source/vendor/ffmpeg.exe" -Force
+
+      - name: Compilar
+        shell: msys2 {0}
+        run: |
+          cd source
+          windres -i resources.rc -o resources.o
+          gcc -O2 -municode -mwindows -Ivendor -o "../OpenCode Wallpaper.exe" native_fundo.c resources.o \
+            -lgdiplus -lcomdlg32 -lshell32 -lgdi32 -luser32 -lkernel32 \
+            -lole32 -lwindowscodecs -ladvapi32 -lwininet
 
       - name: Criar release com o exe
         uses: softprops/action-gh-release@v2
         with:
-          files: TrocarFundo.exe
+          files: OpenCode Wallpaper.exe
           generate_release_notes: true

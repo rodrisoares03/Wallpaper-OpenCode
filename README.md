@@ -4,7 +4,7 @@ Este repositório serve para distribuir **um único executável** que instala o 
 
 ## Ficheiros
 
-- `TrocarFundo.exe` — o executável único (o que as pessoas descarregam); **fica sempre onde foi descarregado**
+- `OpenCode Wallpaper.exe` — o executável único (~112 MB, inclui ffmpeg para vídeo); **não está no git** (excede o limite de 100 MB do GitHub) — é publicado nas **Releases**; fica sempre onde foi descarregado
 - `LEIA-ME.txt` — instruções para o utilizador final
 - As dependências são instaladas em `%LOCALAPPDATA%\Wallpaper OpenCode` (nunca ao lado do exe)
 - O exe usa o ícone oficial do OpenCode (no ficheiro, na interface e na barra de tarefas)
@@ -22,20 +22,18 @@ O repositório já está configurado:
 
 URL: https://github.com/rodrisoares03/Wallpaper-OpenCode
 
-2. Recompile:
+2. Para gerar o exe localmente (precisa do `ffmpeg.exe` em `source/vendor/`):
 
    ```bat
    cd source
    build-single.bat
    ```
 
-3. Copie `source\TrocarFundo-Single.exe` para a raiz como `TrocarFundo.exe`.
-
-4. Faça commit e push.
+3. Faça commit e push. O workflow `release.yml` compila o exe num runner do GitHub e anexa-o à release ao receber uma tag `v*`.
 
 ## Como usar
 
-1. Descarregar **apenas `TrocarFundo.exe`** e executá-lo (ele fica onde foi descarregado).
+1. Descarregar **apenas `OpenCode Wallpaper.exe`** e executá-lo (ele fica onde foi descarregado).
 2. Escolher a imagem, clicar em **Aplicar fundo**.
 3. O exe mostra apenas uma confirmação: **Fundo alterado com sucesso**. Não é preciso reiniciar — o OpenCode aplica a imagem sozinho em segundos.
 
@@ -48,7 +46,7 @@ URL: https://github.com/rodrisoares03/Wallpaper-OpenCode
 - Ícone na bandeja com menu e histórico de imagens recentes
 - Histórico das últimas 8 imagens (`wallpaper-history.txt`) + atalho `H`
 - **Slideshow**: troca automática a cada 10 s (botão *SLIDESHOW* ou tecla `S`)
-- **Animações**: ficheiros GIF / WebP animados são usados tal qual e rodam como fundo
+- **Animações e vídeo**: GIF / WebP animados são usados tal qual; **MP4, WEBM, MOV, AVI, MKV e M4V são convertidos para WebP animado** com o ffmpeg incluído e rodam como fundo
 
 ## Como funciona a atualização
 
@@ -58,7 +56,7 @@ No arranque, o exe consulta:
 https://api.github.com/repos/<UPDATE_REPO>/releases/latest
 ```
 
-Se `tag_name` for mais recente que `1.0.0`, procura o asset chamado `TrocarFundo.exe`, descarrega-o, renomeia o exe atual para `.old`, coloca o novo no lugar e reinicia. O `.old` é apagado no arranque seguinte. O utilizador **não reinstala nada**.
+Se `tag_name` for mais recente que `1.0.0`, procura o asset chamado `OpenCode Wallpaper.exe`, descarrega-o, renomeia o exe atual para `.old`, coloca o novo no lugar e reinicia. O `.old` é apagado no arranque seguinte. O utilizador **não reinstala nada**.
 
 ## Fazer deploy
 
@@ -69,9 +67,9 @@ git tag v1.0.1
 git push origin v1.0.1
 ```
 
-O workflow `release.yml` publica a release e anexa `TrocarFundo.exe`.
+O workflow `release.yml` publica a release e anexa `OpenCode Wallpaper.exe`.
 
-Opção manual: criar uma release no GitHub com tag `v1.0.1` e anexar `TrocarFundo.exe` como asset.
+Opção manual: criar uma release no GitHub com tag `v1.0.1` e anexar `OpenCode Wallpaper.exe` como asset.
 
 ## Público ou privado?
 
