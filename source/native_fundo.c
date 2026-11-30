@@ -1310,6 +1310,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
                 if (g_applyPending) {
                     g_applyPending = 0;
                     SaveFitted();
+                    ShowToast(L"Tema atualizado", L"Personalizada — vídeo aplicado ao OpenCode.", 0);
+                    NotifyWindows(L"Tema atualizado", L"Personalizada — fundo aplicado.");
                 }
             }
         } else {
