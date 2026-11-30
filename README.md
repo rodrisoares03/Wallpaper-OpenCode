@@ -43,7 +43,7 @@ URL: https://github.com/rodrisoares03/Wallpaper-OpenCode
 - Modos de enquadramento: PREENCHER / AJUSTAR / ESTICAR
 - Escurecimento da imagem e tema claro/escuro (segue o Windows)
 - Notificações ricas com ícone, título, mensagem e barra de tempo
-- Ícone na bandeja com menu e histórico de imagens recentes
+- Ícone na bandeja: duplo clique abre o painel, botão direito mostra apenas **Sair**
 - Histórico das últimas 8 imagens (`wallpaper-history.txt`) + atalho `H`
 - **Slideshow**: troca automática a cada 10 s (botão *SLIDESHOW* ou tecla `S`); **botão direito no SLIDESHOW** permite selecionar até 10 imagens do histórico (uma ou mais)
 - **Animações e vídeo**: GIF / WebP animados são usados tal qual; **MP4, WEBM, MOV, AVI, MKV e M4V são convertidos para WebP animado** com o ffmpeg incluído e rodam como fundo

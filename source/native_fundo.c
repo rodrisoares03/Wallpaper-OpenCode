@@ -1042,33 +1042,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
         POINT pt;
         GetCursorPos(&pt);
         HMENU menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, ID_TRAY_SHOW, L"Abrir painel");
-        AppendMenuW(menu, MF_STRING, ID_TRAY_PICK, L"Escolher imagem...");
-        AppendMenuW(menu, MF_STRING, ID_TRAY_CLEAR, L"Remover fundo");
-        AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-        if (g_historyCount > 0) {
-            for (int i = 0; i < g_historyCount; i++) {
-                const wchar_t *name = wcsrchr(g_history[i], L'\\');
-                name = name ? name + 1 : g_history[i];
-                AppendMenuW(menu, MF_STRING, ID_TRAY_HIST + i, name);
-            }
-            AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-        }
         AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT, L"Sair");
 
         SetForegroundWindow(h);
         UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, NULL);
         DestroyMenu(menu);
 
-        if (cmd == ID_TRAY_SHOW) { ShowWindow(h, SW_RESTORE); SetForegroundWindow(h); }
-        else if (cmd == ID_TRAY_PICK) Pick();
-        else if (cmd == ID_TRAY_CLEAR) Remove();
-        else if (cmd == ID_TRAY_EXIT) PostQuitMessage(0);
-        else if (cmd >= ID_TRAY_HIST && cmd < ID_TRAY_HIST + g_historyCount) {
-            LoadImageFile(g_history[cmd - ID_TRAY_HIST]);
-            SaveFitted();
-            ShowToast(L"Tema atualizado", L"Imagem do histórico aplicada.", 0);
-        }
+        if (cmd == ID_TRAY_EXIT) PostQuitMessage(0);
         return 0;
     }
 

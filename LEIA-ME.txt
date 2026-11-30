@@ -28,9 +28,8 @@ Funcoes extras
   barra de tempo), para tema atualizado, imagem pronta, modo,
   tonalidade e fundo removido. Clique na notificacao para fechar.
 - Icone na bandeja do sistema: duplo clique abre o painel; botao
-  direito mostra Recently usadas (historico), abrir, escolher,
-  remover e sair.
-- Historico das ultimas 8 imagens em wallpaper-history.txt.
+  direito mostra apenas "Sair".
+- Historico das ultimas 10 imagens em wallpaper-history.txt.
 - H = aplicar a imagem seguinte do historico.
 - Videos: escolha MP4, WEBM, MOV, AVI, MKV ou M4V. O exe converte
   para WebP animado com ffmpeg incluido e o fundo fica animado.
