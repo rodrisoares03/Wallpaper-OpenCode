@@ -94,6 +94,7 @@ static int g_darkLevel = 1;
 static int g_videoFps = 12;
 static int g_videoScale = 960;
 static wchar_t g_settingsFile[MAX_PATH] = L"";
+static wchar_t g_modeFile[MAX_PATH] = L"";
 static wchar_t g_previewFile[MAX_PATH] = L"";
 static int g_animSeq = 0;
 static int g_themeSync = 0;
@@ -429,6 +430,12 @@ static void SaveFitted(void) {
     ToForward(forward);
     WriteUtf8File(g_stateFile, forward);
     if (g_legacyStateFile[0]) WriteUtf8File(g_legacyStateFile, forward);
+
+    /* Modo de enquadramento viajunto com o fundo: o plugin ajusta o CSS. */
+    if (g_modeFile[0]) {
+        static const wchar_t *modeNames[5] = {L"cover", L"contain", L"stretch", L"center", L"tile"};
+        WriteUtf8File(g_modeFile, modeNames[g_mode]);
+    }
 }
 
 static void Refit(void) {
@@ -2105,6 +2112,7 @@ static void ResolveLocations(void) {
     JoinPath(g_animFile, g_pluginDir, L"wallpaper-anim.gif");
     JoinPath(g_settingsFile, g_pluginDir, L"settings.txt");
     JoinPath(g_previewFile, g_pluginDir, L"video-preview.jpg");
+    JoinPath(g_modeFile, g_pluginDir, L"wallpaper-mode.txt");
     g_animSeq = (int)(GetTickCount() % 100000);
     LoadHistory();
     LoadSettings();

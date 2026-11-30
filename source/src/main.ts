@@ -27,18 +27,20 @@ function extnameOf(path: string): string {
   return i < 0 ? "" : path.slice(i).toLowerCase()
 }
 
-function resolveStateFile(): string {
+function resolvePackageDir(): string {
   // `__dirname` existe no processo principal do Electron.
   if (typeof __dirname === "string") {
-    const here = join(__dirname, "..", "wallpaper.txt")
-    if (existsSync(here)) return here
+    const dir = join(__dirname, "..")
+    if (existsSync(join(dir, "wallpaper.txt"))) return dir
   }
   // Fallback para a instalação local conhecida.
-  return "D:/Programar/opencode-wallpaper/wallpaper.txt"
+  return "D:/Programar/opencode-wallpaper"
 }
 
 export const main: Plugin.MainSetup = (ctx) => {
-  const PATH_FILE = resolveStateFile()
+  const PACKAGE_DIR = resolvePackageDir()
+  const PATH_FILE = join(PACKAGE_DIR, "wallpaper.txt")
+  const MODE_FILE = join(PACKAGE_DIR, "wallpaper-mode.txt")
 
   ctx.provide(Wallpaper, {
     read: (path) => toDataUrl(path),
@@ -47,7 +49,12 @@ export const main: Plugin.MainSetup = (ctx) => {
         const path = (await readFile(PATH_FILE, "utf8")).replace(/^\uFEFF/, "").trim()
         if (!path) return ""
         const info = await stat(path)
-        return `${path}|${info.mtimeMs}`
+        let mode = "cover"
+        try {
+          const saved = (await readFile(MODE_FILE, "utf8")).replace(/^\uFEFF/, "").trim()
+          if (saved) mode = saved
+        } catch { }
+        return `${path}|${info.mtimeMs}|${mode}`
       } catch {
         return ""
       }

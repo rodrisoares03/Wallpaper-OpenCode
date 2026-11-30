@@ -32,6 +32,7 @@ export default Plugin.define({
   main,
   setup(ctx) {
     const [dataUrl, setDataUrl] = createSignal("")
+    const [fitMode, setFitMode] = createSignal("cover")
 
     const apply = async (path: string) => {
       if (!path) {
@@ -69,8 +70,10 @@ export default Plugin.define({
             return
           }
 
-          const path = key.slice(0, key.lastIndexOf("|"))
+          const parts = key.split("|")
+          const path = parts[0]
           if (!path) return
+          if (parts[2]) setFitMode(parts[2])
 
           try {
             setDataUrl(await ctx.main(Wallpaper).read(path))
@@ -85,13 +88,21 @@ export default Plugin.define({
       const url = dataUrl()
       if (!url) return undefined
 
+      const mode = fitMode()
+      const size = mode === "contain" ? "contain"
+        : mode === "stretch" ? "100% 100%"
+        : mode === "center" || mode === "tile" ? "auto"
+        : "cover"
+      const repeat = mode === "tile" ? "repeat" : "no-repeat"
+      const position = mode === "tile" ? "left top" : "center"
+
       return `
 :root, html, body, #root {
   background-color: transparent !important;
   background-image: url("${url}") !important;
-  background-size: cover !important;
-  background-position: center !important;
-  background-repeat: no-repeat !important;
+  background-size: ${size} !important;
+  background-position: ${position} !important;
+  background-repeat: ${repeat} !important;
   background-attachment: fixed !important;
 }
 :root {
