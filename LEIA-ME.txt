@@ -50,6 +50,11 @@ WebP
 O descodificador oficial libwebp 1.4.0 está incluído na pasta de
 dependências. Não é preciso instalar a WebP Image Extension.
 
+Dica
+----
+Pode arrastar um vídeo para a prévia ou abrir o exe com o vídeo
+como argumento: "OpenCode Wallpaper.exe" "video.mp4"
+
 Atalhos
 -------
 Ctrl+O = escolher | Enter = aplicar | H = historico | S = slideshow | Esc = sair

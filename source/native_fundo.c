@@ -503,9 +503,10 @@ static int ConvertVideoToWebP(const wchar_t *input, wchar_t *outPath) {
     JoinPath(ff, g_pluginDir, L"ffmpeg.exe");
     if (!FileExistsW(ff)) ExtractResource(L"FFMPEG_EXE", ff);
 
+    /* Saída tem de ter extensão .webp — o encoder libwebp_anim não aceita .gif. */
+    JoinPath(g_animFile, g_pluginDir, L"wallpaper-anim.webp");
     wcsncpy(outPath, g_animFile, MAX_PATH - 1);
     outPath[MAX_PATH - 1] = 0;
-    if (!outPath[0]) JoinPath(outPath, g_pluginDir, L"wallpaper-anim.webp");
     DeleteFileW(outPath);
 
     wchar_t cmd[8192];
@@ -514,18 +515,32 @@ static int ConvertVideoToWebP(const wchar_t *input, wchar_t *outPath) {
         ff, input, outPath);
     cmd[8191] = 0;
 
+    wchar_t logPath[MAX_PATH];
+    JoinPath(logPath, g_pluginDir, L"ffmpeg-log.txt");
+    HANDLE hLog = CreateFileW(logPath, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si));
     ZeroMemory(&pi, sizeof(pi));
     si.cb = sizeof(si);
-    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
+    if (hLog != INVALID_HANDLE_VALUE) {
+        si.dwFlags |= STARTF_USESTDHANDLES;
+        si.hStdOutput = hLog;
+        si.hStdError = hLog;
+    }
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, hLog != INVALID_HANDLE_VALUE,
+                        CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        if (hLog != INVALID_HANDLE_VALUE) CloseHandle(hLog);
         return 0;
+    }
     WaitForSingleObject(pi.hProcess, 180000);
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
+    if (hLog != INVALID_HANDLE_VALUE) CloseHandle(hLog);
 
     HANDLE h = CreateFileW(outPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return 0;
@@ -1591,6 +1606,22 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmd, int show) {
     if (wc.hIcon) {
         SendMessageW(g_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)wc.hIcon);
         SendMessageW(g_hwnd, WM_SETICON, ICON_BIG, (LPARAM)wc.hIcon);
+    }
+
+    /* Se for aberto com um ficheiro como argumento, carrega e aplica logo. */
+    if (cmd && cmd[0]) {
+        wchar_t arg[MAX_PATH];
+        wcsncpy(arg, cmd, MAX_PATH - 1);
+        arg[MAX_PATH - 1] = 0;
+        if (arg[0] == L'"') {
+            wchar_t *end = wcsrchr(arg, L'"');
+            if (end) *end = 0;
+            memmove(arg, arg + 1, (wcslen(arg + 1) + 1) * sizeof(wchar_t));
+        }
+        if (FileExistsW(arg)) {
+            LoadImageFile(arg);
+            SaveFitted();
+        }
     }
 
     MSG msg;
