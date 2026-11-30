@@ -95,6 +95,7 @@ static int g_videoFps = 12;
 static int g_videoScale = 960;
 static wchar_t g_settingsFile[MAX_PATH] = L"";
 static wchar_t g_previewFile[MAX_PATH] = L"";
+static int g_animSeq = 0;
 static int g_themeSync = 0;
 static int g_winThemeDark = -1;
 static ARGB g_accent = (ARGB)0xFF7060F8;
@@ -169,6 +170,7 @@ static int FileExistsW(const wchar_t *p);
 static int ExtractResource(const wchar_t *name, const wchar_t *target);
 static void ResolveLocations(void);
 static void ExtractAccent(void);
+static void MakeUniqueAnimPath(const wchar_t *ext);
 
 static void ShowToast(const wchar_t *title, const wchar_t *msg, int kind) {
     wcsncpy(g_toastTitle, title, 127); g_toastTitle[127] = 0;
@@ -411,7 +413,7 @@ static void SaveFitted(void) {
 
     if (g_animated && g_sourcePath[0] && FileExistsW(g_sourcePath)) {
         /* GIF / WebP animados são copiados tal qual: o CSS do browser anima-os. */
-        CopyOne(g_sourcePath, g_animFile);
+        if (wcscmp(g_sourcePath, g_animFile) != 0) CopyOne(g_sourcePath, g_animFile);
         wcsncpy(chosen, g_animFile, MAX_PATH - 1);
     } else {
         /* JPEG em vez de PNG: ficheiro muito menor, atualização mais rápida. */
@@ -607,8 +609,8 @@ static int ConvertVideoToWebP(const wchar_t *input, wchar_t *outPath) {
     JoinPath(ff, g_pluginDir, L"ffmpeg.exe");
     if (!FileExistsW(ff)) ExtractResource(L"FFMPEG_EXE", ff);
 
-    /* Saída tem de ter extensão .webp — o encoder libwebp_anim não aceita .gif. */
-    JoinPath(g_animFile, g_pluginDir, L"wallpaper-anim.webp");
+    /* Saída única com extensão .webp — nunca sobrescreve o fundo já aplicado. */
+    if (!wcsstr(g_animFile, L"wallpaper-anim-")) MakeUniqueAnimPath(L".webp");
     wcsncpy(outPath, g_animFile, MAX_PATH - 1);
     outPath[MAX_PATH - 1] = 0;
     DeleteFileW(outPath);
@@ -653,6 +655,13 @@ static int ConvertVideoToWebP(const wchar_t *input, wchar_t *outPath) {
     return code == 0 && size > 2048;
 }
 
+/* Cada animação tem um ficheiro único: nunca sobrescreve o fundo já aplicado. */
+static void MakeUniqueAnimPath(const wchar_t *ext) {
+    wchar_t name[96];
+    wsprintfW(name, L"wallpaper-anim-%d%s", ++g_animSeq, ext);
+    JoinPath(g_animFile, g_pluginDir, name);
+}
+
 /* Mostra uma imagem/vídeo na prévia sem gravar o estado do fundo. */
 static int SetPreviewFrom(const wchar_t *path) {
     GpImage *img = NULL;
@@ -671,8 +680,14 @@ static int SetPreviewFrom(const wchar_t *path) {
     g_source = img;
     ExtractAccent();
     g_animated = ext && (_wcsicmp(ext, L".gif") == 0 || _wcsicmp(ext, L".webp") == 0);
-    if (g_animated)
-        JoinPath(g_animFile, g_pluginDir, isWebP ? L"wallpaper-anim.webp" : L"wallpaper-anim.gif");
+    if (g_animated) {
+        if (!wcsstr(path, L"wallpaper-anim-"))
+            MakeUniqueAnimPath(isWebP ? L".webp" : L".gif");
+        else {
+            wcsncpy(g_animFile, path, MAX_PATH - 1);
+            g_animFile[MAX_PATH - 1] = 0;
+        }
+    }
     Refit();
     return 1;
 }
@@ -2086,6 +2101,7 @@ static void ResolveLocations(void) {
     JoinPath(g_animFile, g_pluginDir, L"wallpaper-anim.gif");
     JoinPath(g_settingsFile, g_pluginDir, L"settings.txt");
     JoinPath(g_previewFile, g_pluginDir, L"video-preview.jpg");
+    g_animSeq = (int)(GetTickCount() % 100000);
     LoadHistory();
     LoadSettings();
     SaveSettings();
@@ -2166,10 +2182,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmd, int show) {
             if (end) *end = 0;
             memmove(arg, arg + 1, (wcslen(arg + 1) + 1) * sizeof(wchar_t));
         }
-        if (FileExistsW(arg)) {
-            LoadImageFile(arg);
-            SaveFitted();
-        }
+        if (FileExistsW(arg)) LoadImageFile(arg); /* só pré-visualização; aplicar é pelo botão */
     }
 
     MSG msg;
