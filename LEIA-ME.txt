@@ -36,7 +36,9 @@ Funcoes extras
   para WebP animado com ffmpeg incluido e o fundo fica animado.
   GIF e WebP animados sao usados tal qual.
 - Slideshow: botao "SLIDESHOW" ou tecla S alterna a troca automatica
-  de imagem a cada 10 segundos, usando o historico.
+  de imagem a cada 10 segundos. Botao DIREITO no SLIDESHOW abre a
+  selecao: pode escolher ate 10 imagens do historico (uma ou mais).
+  Sem selecao, usa todas as imagens do historico.
 - Modos de enquadramento, escurecimento e tema claro/escuro.
 
 Ficheiros escritos na pasta Wallpaper OpenCode

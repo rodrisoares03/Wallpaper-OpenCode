@@ -86,8 +86,10 @@ static int g_animated = 0;
 static int g_slideshow = 0;
 static int g_slideTick = 0;
 static const int SLIDE_SECONDS = 10;
-static wchar_t g_history[8][MAX_PATH];
+static wchar_t g_history[10][MAX_PATH];
 static int g_historyCount = 0;
+static int g_slideSel[10];
+static int g_slideSelCount = 0;
 static HINSTANCE g_hInst = NULL;
 static NOTIFYICONDATAW g_nid;
 #define WM_APP_TRAY (WM_USER + 1)
@@ -135,7 +137,7 @@ static void LoadHistory(void) {
     FILE *f = _wfopen(g_historyFile, L"rb");
     if (!f) return;
     char line[2048];
-    while (fgets(line, sizeof(line), f) && g_historyCount < 8) {
+    while (fgets(line, sizeof(line), f) && g_historyCount < 10) {
         size_t n = strlen(line);
         while (n && (line[n-1] == '\n' || line[n-1] == '\r')) line[--n] = 0;
         if (n < 3) continue;
@@ -157,7 +159,7 @@ static void AddHistory(const wchar_t *path) {
     int exists = 0;
     for (int i = 0; i < g_historyCount; i++) if (wcscmp(g_history[i], path) == 0) { exists = 1; break; }
     if (!exists) {
-        if (g_historyCount < 8) g_historyCount++;
+        if (g_historyCount < 10) g_historyCount++;
         for (int i = g_historyCount - 1; i > 0; i--)
             wcsncpy(g_history[i], g_history[i-1], MAX_PATH - 1);
         wcsncpy(g_history[0], path, MAX_PATH - 1);
@@ -798,10 +800,24 @@ static void Paint(HDC hdc) {
     GdipCreateSolidFill(topSurface,&b); GdipFillRectangleI(g,b,0,0,W,62); GdipDeleteBrush(b);
     HPEN line=CreatePen(PS_SOLID,1,rgb(C_BORDER)), old=(HPEN)SelectObject(hdc,line);
     MoveToEx(hdc,0,61,NULL); LineTo(hdc,W,61); SelectObject(hdc,old); DeleteObject(line);
-    if (g_logo) GdipDrawImageRectI(g, g_logo, 24, 15, 32, 32);
-    else { fillround(g,24,15,32,32,10,(ARGB)0xFF6457E8); text(hdc,L"W",24,15,32,32,hFontBold,0xFFFFFF,DT_CENTER|DT_SINGLELINE|DT_VCENTER); }
-    text(hdc,L"OPENCODE WALLPAPER",70,12,260,22,hFontBold,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
-    text(hdc,L"OPENCODE  /  PERSONALIZAÇÃO",70,34,280,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    /* Pontos estilo macOS à esquerda do ícone (iguais nos temas claro e escuro) */
+    {
+        ARGB lights[3] = { (ARGB)0xFFFF5F57, (ARGB)0xFFFEBC2E, (ARGB)0xFF28C840 };
+        for (int i = 0; i < 3; i++) {
+            int lx = 22 + i * 20;
+            GdipCreateSolidFill(lights[i], &b);
+            GdipFillEllipseI(g, b, lx, 25, 12, 12);
+            GdipDeleteBrush(b);
+            GpPen *lp = NULL;
+            GdipCreatePen1((ARGB)0x33000000, 0.6f, UnitPixel, &lp);
+            GdipDrawEllipseI(g, lp, lx, 25, 12, 12);
+            GdipDeletePen(lp);
+        }
+    }
+    if (g_logo) GdipDrawImageRectI(g, g_logo, 92, 15, 32, 32);
+    else { fillround(g,92,15,32,32,10,(ARGB)0xFF6457E8); text(hdc,L"W",92,15,32,32,hFontBold,0xFFFFFF,DT_CENTER|DT_SINGLELINE|DT_VCENTER); }
+    text(hdc,L"OPENCODE WALLPAPER",138,12,260,22,hFontBold,C_TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    text(hdc,L"OPENCODE  /  PERSONALIZAÇÃO",138,34,280,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
     wchar_t res[64]; wsprintfW(res,L"%d × %d",g_sw,g_sh);
     fillround(g,W-340,16,156,30,10,controlSurface);
     GdipCreateSolidFill((ARGB)0xFF1AA778,&b); GdipFillEllipseI(g,b,W-324,27,8,8); GdipDeleteBrush(b);
@@ -888,10 +904,14 @@ static void Paint(HDC hdc) {
     drawround(hdc, r_slides.x, r_slides.y, r_slides.w, r_slides.h, 10, rgb(C_BORDER));
     {
         wchar_t slideLabel[128];
-        if (g_slideshow)
-            wsprintfW(slideLabel, L"SLIDESHOW ATIVO  -  %ds", SLIDE_SECONDS);
-        else
+        if (g_slideshow) {
+            if (g_slideSelCount)
+                wsprintfW(slideLabel, L"SLIDESHOW  %d IMG  -  %ds", g_slideSelCount, SLIDE_SECONDS);
+            else
+                wsprintfW(slideLabel, L"SLIDESHOW ATIVO  -  %ds", SLIDE_SECONDS);
+        } else {
             wcscpy(slideLabel, L"SLIDESHOW DESLIGADO");
+        }
         text(hdc, slideLabel, r_slides.x, r_slides.y, r_slides.w, r_slides.h,
              hFontBold, C_TEXT, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
     }
@@ -1051,14 +1071,22 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
 
     case WM_TIMER:
         if (wParam == 3 && g_slideshow && g_historyCount > 1) {
+            int ids[10], n = 0;
+            if (g_slideSelCount > 0) {
+                for (int i = 0; i < g_historyCount && n < 10; i++)
+                    if (g_slideSel[i]) ids[n++] = i;
+            } else {
+                for (int i = 0; i < g_historyCount && n < 10; i++) ids[n++] = i;
+            }
+            if (n < 2) return 0;
             g_slideTick++;
             if (g_slideTick >= SLIDE_SECONDS) {
                 g_slideTick = 0;
-                static int slideCursor = 0;
-                slideCursor = (slideCursor + 1) % g_historyCount;
-                LoadImageFile(g_history[slideCursor]);
+                static int slidePos = 0;
+                slidePos = (slidePos + 1) % n;
+                LoadImageFile(g_history[ids[slidePos]]);
                 SaveFitted();
-                ShowToast(L"Slideshow", L"Nova imagem do histórico aplicada.", 1);
+                ShowToast(L"Slideshow", L"Nova imagem selecionada aplicada.", 1);
             }
         }
         if (wParam == 2) {
@@ -1125,6 +1153,46 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
                       1);
             InvalidateRect(h, NULL, FALSE);
         }
+        return 0;
+    }
+
+    case WM_RBUTTONDOWN: {
+        int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
+        if (!inside(r_slides, x, y)) return 0;
+
+        /* Seleção de imagens do slideshow (máximo 10, uma ou mais). */
+        POINT pt;
+        GetCursorPos(&pt);
+        HMENU menu = CreatePopupMenu();
+        AppendMenuW(menu, MF_STRING, 500, L"Selecionar todas");
+        AppendMenuW(menu, MF_STRING, 501, L"Limpar seleção");
+        AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        for (int i = 0; i < g_historyCount; i++) {
+            const wchar_t *name = wcsrchr(g_history[i], L'\\');
+            name = name ? name + 1 : g_history[i];
+            UINT flags = MF_STRING | (g_slideSel[i] ? MF_CHECKED : MF_UNCHECKED);
+            AppendMenuW(menu, flags, ID_TRAY_HIST + i, name);
+        }
+        SetForegroundWindow(h);
+        UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, NULL);
+        DestroyMenu(menu);
+
+        if (cmd == 500) {
+            g_slideSelCount = g_historyCount;
+            for (int i = 0; i < g_historyCount; i++) g_slideSel[i] = 1;
+        } else if (cmd == 501) {
+            g_slideSelCount = 0;
+            for (int i = 0; i < 10; i++) g_slideSel[i] = 0;
+        } else if (cmd >= ID_TRAY_HIST && cmd < ID_TRAY_HIST + g_historyCount) {
+            int i = cmd - ID_TRAY_HIST;
+            if (g_slideSel[i]) { g_slideSel[i] = 0; g_slideSelCount--; }
+            else if (g_slideSelCount < 10) { g_slideSel[i] = 1; g_slideSelCount++; }
+        }
+
+        wchar_t msg[128];
+        wsprintfW(msg, g_slideSelCount ? L"%d imagem(ns) selecionada(s)." : L"Todas as imagens do histórico.", g_slideSelCount);
+        ShowToast(L"Slideshow", msg, 1);
+        InvalidateRect(h, NULL, FALSE);
         return 0;
     }
 
