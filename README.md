@@ -34,7 +34,7 @@ URL: https://github.com/rodrisoares03/Wallpaper-OpenCode
 ## Como usar
 
 1. Descarregar **apenas `OpenCode Wallpaper.exe`** e executá-lo (ele fica onde foi descarregado).
-2. Escolher a imagem, clicar em **Aplicar fundo**.
+2. Escolher a imagem: pré-visualização e fundo atualizam logo. O botão **Aplicar fundo** reaplica depois de mudar enquadramento/tonalidade.
 3. O exe mostra apenas uma confirmação: **Fundo alterado com sucesso**. Não é preciso reiniciar — o OpenCode aplica a imagem sozinho em segundos.
 
 ## Funções da app

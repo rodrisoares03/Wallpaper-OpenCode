@@ -707,14 +707,16 @@ static void LoadImageFile(const wchar_t *path) {
     WriteUtf8File(g_sourceFile, actual);
     AddHistory(actual);
     Refit();
-    strcpy(g_status, g_animated ? "Animação pronta. Clique em Aplicar fundo." : "Imagem carregada. Clique em Aplicar fundo.");
+    /* Aplicar imediatamente: pré-visualização e fundo mudam logo ao escolher. */
+    SaveFitted();
+    strcpy(g_status, g_animated ? "Animação aplicada ao OpenCode." : "Imagem aplicada ao OpenCode.");
     g_statusError = 0;
     if (isVideo) {
-        ShowToast(L"Vídeo convertido", L"Animação WebP pronta para aplicar.", 0);
-        NotifyWindows(L"OpenCode Wallpaper", L"Vídeo convertido e pronto.");
+        ShowToast(L"Vídeo aplicado", L"Animação WebP pronta e enviada ao OpenCode.", 0);
+        NotifyWindows(L"OpenCode Wallpaper", L"Vídeo aplicado como fundo.");
     }
-    else if (g_animated) ShowToast(L"Animação pronta", L"GIF/WebP animado — vai rodar como fundo.", 1);
-    else ShowToast(L"Imagem pronta", L"Pré-visualizada. Clique em Aplicar fundo.", 1);
+    else if (g_animated) ShowToast(L"Animação aplicada", L"GIF/WebP animado a rodar como fundo.", 0);
+    else ShowToast(L"Imagem aplicada", L"Pré-visualização e fundo atualizados.", 0);
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
 

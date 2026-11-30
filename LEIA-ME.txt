@@ -9,8 +9,10 @@ Como usar
 2. As dependências vão para:
        %LOCALAPPDATA%\Wallpaper OpenCode
    (plugin, ffmpeg, DLLs WebP, ícone e ficheiros de estado).
-3. Escolha a imagem/vídeo e clique em "Aplicar fundo".
-   Não é preciso reiniciar o OpenCode.
+3. Escolha a imagem/vídeo: a pré-visualização E o fundo do
+   OpenCode atualizam imediatamente, sem precisar de clicar
+   em "Aplicar fundo" (esse botão serve só para reaplicar
+   depois de alterar enquadramento ou tonalidade).
 
 Tipos de fundo
 --------------
