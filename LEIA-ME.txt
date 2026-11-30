@@ -37,6 +37,12 @@ Botão DIREITO no SLIDESHOW abre o painel de opções:
 - Atalho global Ctrl+Alt+W
 - Fundo por horário (manhã/tarde/noite)
 - Reparar instalação
+- Sincronizar fundo com o tema do Windows
+- Saturação: 50% / 100% / 150% / 200%
+- Log de alterações
+- Reverter versão anterior
+- Desinstalar (remove o plugin da config)
+- Notificações nativas do Windows
 - Abrir pasta de fundos
 - Copiar caminho da imagem
 - Remover do histórico

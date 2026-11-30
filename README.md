@@ -49,6 +49,8 @@ URL: https://github.com/rodrisoares03/Wallpaper-OpenCode
 - **Enquadramento**: PREENCHER / AJUSTAR / ESTICAR / CENTRAR / LADRILHAR
 - **Tonalidade**: 4 níveis de escurecimento
 - **Configurações persistidas** em `settings.txt`
+- **Saturação** ajustável (50/100/150/200%) e **cor de destaque extraída da imagem**
+- **Sincronização com o tema do Windows**, **notificações nativas**, **log de alterações**, **reverter versão** e **desinstalar** (limpa config)
 - **Atalhos**: `Ctrl+O`, `Enter`, `S`, `H`, `F`, `C`, `I`, `R`, `Esc` e global `Ctrl+Alt+W`
 - **Animações e vídeo**: GIF / WebP animados são usados tal qual; **MP4, WEBM, MOV, AVI, MKV e M4V são convertidos para WebP animado** com o ffmpeg incluído e rodam como fundo
 

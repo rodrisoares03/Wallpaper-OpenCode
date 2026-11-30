@@ -52,7 +52,7 @@
 #define C_BORDER  (g_themeDark ? 0x343B49 : 0xD9DEE7)
 #define C_TEXT    (g_themeDark ? 0xE7EAF0 : 0x202735)
 #define C_MUTED   (g_themeDark ? 0x9AA4B4 : 0x697586)
-#define C_ACCENT  0x6457E8
+#define C_ACCENT  ((ARGB)(g_accentReady ? g_accent : 0xFF6457E8))
 #define C_CYAN    (g_themeDark ? 0x8CCFD2 : 0x327A85)
 #define C_GOOD    0x1AA778
 #define C_BAD     0xD9545D
@@ -94,6 +94,11 @@ static int g_darkLevel = 1;
 static int g_videoFps = 12;
 static int g_videoScale = 960;
 static wchar_t g_settingsFile[MAX_PATH] = L"";
+static int g_themeSync = 1;
+static ARGB g_accent = (ARGB)0xFF7060F8;
+static int g_accentReady = 0;
+static REAL g_saturation = 1.0f;
+static int g_themeWasDark = -1;
 static wchar_t g_history[10][MAX_PATH];
 static int g_historyCount = 0;
 static int g_slideSel[10];
@@ -120,6 +125,11 @@ static NOTIFYICONDATAW g_nid;
 #define ID_OPT_REPAIR 643
 #define ID_OPT_FOLDER 644
 #define ID_OPT_COPY 645
+#define ID_OPT_THEMESYNC 646
+#define ID_OPT_CHANGELOG 647
+#define ID_OPT_ROLLBACK 648
+#define ID_OPT_UNINSTALL 649
+#define ID_SAT_BASE 660
 #define ID_REMOVE_BASE 700
 static wchar_t g_legacyStateFile[MAX_PATH] = L"";
 static wchar_t g_legacyFitFile[MAX_PATH] = L"";
@@ -142,6 +152,7 @@ static RECT ToastRect(void) {
 static int FileExistsW(const wchar_t *p);
 static int ExtractResource(const wchar_t *name, const wchar_t *target);
 static void ResolveLocations(void);
+static void ExtractAccent(void);
 
 static void ShowToast(const wchar_t *title, const wchar_t *msg, int kind) {
     wcsncpy(g_toastTitle, title, 127); g_toastTitle[127] = 0;
@@ -153,6 +164,18 @@ static void ShowToast(const wchar_t *title, const wchar_t *msg, int kind) {
         SetTimer(g_hwnd, 2, 100, NULL);
         InvalidateRect(g_hwnd, NULL, FALSE);
     }
+}
+
+/* Notificação nativa do Windows através do ícone da bandeja. */
+static void NotifyWindows(const wchar_t *title, const wchar_t *msg) {
+    g_nid.uFlags |= NIF_INFO;
+    g_nid.dwInfoFlags = NIIF_INFO;
+    wcsncpy(g_nid.szInfoTitle, title, 63);
+    g_nid.szInfoTitle[63] = 0;
+    wcsncpy(g_nid.szInfo, msg, 255);
+    g_nid.szInfo[255] = 0;
+    Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+    g_nid.uFlags &= ~NIF_INFO;
 }
 
 static void LoadHistory(void) {
@@ -405,20 +428,33 @@ static void Refit(void) {
     GdipGetImageWidth(g_source, &sw);
     GdipGetImageHeight(g_source, &sh);
 
+    /* Saturação configurável */
+    GpImageAttributes *attrs = NULL;
+    if (g_saturation != 1.0f) {
+        ColorMatrix cm;
+        ZeroMemory(&cm, sizeof(cm));
+        cm.m[0][0] = g_saturation; cm.m[1][1] = g_saturation; cm.m[2][2] = g_saturation;
+        cm.m[3][3] = 1.0f; cm.m[4][4] = 1.0f;
+        if (GdipCreateImageAttributes(&attrs) == Ok)
+            GdipSetImageAttributesColorMatrix(attrs, ColorAdjustTypeDefault, TRUE, &cm, NULL, ColorMatrixFlagsDefault);
+    }
+
     if (g_mode == 2) {
-        GdipDrawImageRectRectI(g, g_source, 0, 0, g_sw, g_sh, 0, 0, (INT)sw, (INT)sh, UnitPixel, NULL, NULL, NULL);
+        GdipDrawImageRectRectI(g, g_source, 0, 0, g_sw, g_sh, 0, 0, (INT)sw, (INT)sh, UnitPixel, attrs, NULL, NULL);
     } else if (g_mode == 3) {
         /* centrar à escala natural */
         GpBrush *b = NULL;
         GdipCreateSolidFill((ARGB)0xFF08090D, &b);
         GdipFillRectangleI(g, b, 0, 0, g_sw, g_sh);
         GdipDeleteBrush(b);
-        GdipDrawImageRectI(g, g_source, (g_sw - (int)sw) / 2, (g_sh - (int)sh) / 2, (int)sw, (int)sh);
+        GdipDrawImageRectRectI(g, g_source, (g_sw - (int)sw) / 2, (g_sh - (int)sh) / 2,
+                               (int)sw, (int)sh, 0, 0, (INT)sw, (INT)sh, UnitPixel, attrs, NULL, NULL);
     } else if (g_mode == 4) {
         /* ladrilhar */
         for (int y = 0; y < g_sh; y += (int)sh)
             for (int x = 0; x < g_sw; x += (int)sw)
-                GdipDrawImageRectI(g, g_source, x, y, (int)sw, (int)sh);
+                GdipDrawImageRectRectI(g, g_source, x, y, (int)sw, (int)sh,
+                                       0, 0, (INT)sw, (INT)sh, UnitPixel, attrs, NULL, NULL);
     } else {
         double scale = g_mode == 0
             ? (double)fmax((double)g_sw / sw, (double)g_sh / sh)
@@ -431,8 +467,9 @@ static void Refit(void) {
             GdipFillRectangleI(g, b, 0, 0, g_sw, g_sh);
             GdipDeleteBrush(b);
         }
-        GdipDrawImageRectI(g, g_source, x, y, w, h);
+        GdipDrawImageRectRectI(g, g_source, x, y, w, h, 0, 0, (INT)sw, (INT)sh, UnitPixel, attrs, NULL, NULL);
     }
+    if (attrs) GdipDisposeImageAttributes(attrs);
     if (g_darkLevel > 0) {
         static const ARGB shades[4] = { 0, 0x70050912, 0xA0050912, 0xC0050912 };
         GpBrush *shade = NULL;
@@ -643,6 +680,7 @@ static void LoadImageFile(const wchar_t *path) {
     if (g_sourcePixels) CoTaskMemFree(g_sourcePixels);
     g_sourcePixels = imagePixels;
     g_source = img;
+    ExtractAccent();
     wcsncpy(g_sourcePath, actual, MAX_PATH - 1);
     g_sourcePath[MAX_PATH - 1] = 0;
 
@@ -655,10 +693,33 @@ static void LoadImageFile(const wchar_t *path) {
     Refit();
     strcpy(g_status, g_animated ? "Animação pronta. Clique em Aplicar fundo." : "Imagem carregada. Clique em Aplicar fundo.");
     g_statusError = 0;
-    if (isVideo) ShowToast(L"Vídeo convertido", L"Animação WebP pronta para aplicar.", 0);
+    if (isVideo) {
+        ShowToast(L"Vídeo convertido", L"Animação WebP pronta para aplicar.", 0);
+        NotifyWindows(L"OpenCode Wallpaper", L"Vídeo convertido e pronto.");
+    }
     else if (g_animated) ShowToast(L"Animação pronta", L"GIF/WebP animado — vai rodar como fundo.", 1);
     else ShowToast(L"Imagem pronta", L"Pré-visualizada. Clique em Aplicar fundo.", 1);
     InvalidateRect(g_hwnd, NULL, FALSE);
+}
+
+static void ExtractAccent(void) {
+    if (!g_sourcePixels) return;
+    UINT w = 0, h = 0;
+    GdipGetImageWidth(g_source, &w);
+    GdipGetImageHeight(g_source, &h);
+    if (!w || !h) return;
+    long r = 0, gch = 0, b = 0, n = 0;
+    for (UINT y = 0; y < h; y += (h / 16 + 1)) {
+        for (UINT x = 0; x < w; x += (w / 16 + 1)) {
+            BYTE *p = g_sourcePixels + (y * w + x) * 4;
+            b += p[0]; gch += p[1]; r += p[2];
+            n++;
+        }
+    }
+    if (!n) return;
+    int rr = (int)(r / n), gg = (int)(gch / n), bb = (int)(b / n);
+    g_accent = (ARGB)(0xFF000000 | (rr << 16) | (gg << 8) | bb);
+    g_accentReady = 1;
 }
 
 static void Pick(void) {
@@ -686,6 +747,7 @@ static void Apply(void) {
         InvalidateRect(g_hwnd, NULL, FALSE);
 
         ShowToast(L"Tema atualizado", L"Personalizada — o OpenCode aplica a imagem em segundos.", 0);
+        NotifyWindows(L"Tema atualizado", L"Personalizada — fundo aplicado.");
     }
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
@@ -714,8 +776,9 @@ static void SaveSettings(void) {
     if (!g_settingsFile[0]) return;
     FILE *f = _wfopen(g_settingsFile, L"wb");
     if (!f) return;
-    fwprintf(f, L"interval=%d\nshuffle=%d\nstartmin=%d\nhotkey=%d\ntimerules=%d\ndark=%d\nfps=%d\nscale=%d\n",
-             g_interval, g_shuffle, g_startMin, g_hotkey, g_timeRules, g_darkLevel, g_videoFps, g_videoScale);
+    fwprintf(f, L"interval=%d\nshuffle=%d\nstartmin=%d\nhotkey=%d\ntimerules=%d\ndark=%d\nfps=%d\nscale=%d\nthemesync=%d\nsaturation=%d\n",
+             g_interval, g_shuffle, g_startMin, g_hotkey, g_timeRules, g_darkLevel, g_videoFps, g_videoScale, g_themeSync,
+             (int)(g_saturation * 100));
     fclose(f);
 }
 
@@ -734,6 +797,8 @@ static void LoadSettings(void) {
         else if (!wcsncmp(line, L"dark=", 5)) { v = _wtoi(line + 5); if (v >= 0 && v <= 3) g_darkLevel = v; }
         else if (!wcsncmp(line, L"fps=", 4)) { v = _wtoi(line + 4); if (v >= 5 && v <= 30) g_videoFps = v; }
         else if (!wcsncmp(line, L"scale=", 6)) { v = _wtoi(line + 6); if (v >= 480 && v <= 1920) g_videoScale = v; }
+        else if (!wcsncmp(line, L"themesync=", 10)) g_themeSync = _wtoi(line + 10) != 0;
+        else if (!wcsncmp(line, L"saturation=", 11)) { v = _wtoi(line + 11); if (v >= 50 && v <= 200) g_saturation = (REAL)v / 100.0f; }
     }
     fclose(f);
 }
@@ -1051,6 +1116,15 @@ static RectI HoverRect(int idx) {
     return empty;
 }
 
+static void ApplyThemeRule(void) {
+    if (!g_themeSync || g_historyCount == 0) return;
+    int idx = g_themeDark ? (g_historyCount * 2) / 3 : 0;
+    if (idx >= g_historyCount) idx = g_historyCount - 1;
+    if (idx < 0) idx = 0;
+    LoadImageFile(g_history[idx]);
+    SaveFitted();
+}
+
 static void ApplyTimeRule(void) {
     if (!g_timeRules || g_historyCount == 0) return;
     SYSTEMTIME st;
@@ -1067,6 +1141,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
         g_hwnd = h;
         g_hInst = (HINSTANCE)GetWindowLongPtr(h, GWLP_HINSTANCE);
         if (g_hotkey) RegisterHotKey(h, 1, MOD_CONTROL | MOD_ALT, 'W');
+        SetTimer(h, 5, 2000, NULL);
         DragAcceptFiles(h, TRUE);
         SetWindowRgn(h, CreateRoundRectRgn(0, 0, W + 1, H + 1, 36, 36), TRUE);
         ZeroMemory(&g_nid, sizeof(g_nid));
@@ -1146,6 +1221,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
         return 0;
 
     case WM_TIMER:
+        if (wParam == 5) {
+            if (g_themeWasDark < 0) g_themeWasDark = g_themeDark;
+            else if (g_themeWasDark != g_themeDark) {
+                g_themeWasDark = g_themeDark;
+                ApplyThemeRule();
+                ShowToast(L"Tema do Windows", g_themeDark ? L"Fundo escuro aplicado." : L"Fundo claro aplicado.", 1);
+            }
+            return 0;
+        }
         if (wParam == 3 && g_slideshow && g_historyCount > 1) {
             int ids[10], n = 0;
             if (g_slideSelCount > 0) {
@@ -1286,11 +1370,26 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
         AppendMenuW(mOpt, MF_STRING | (g_startMin ? MF_CHECKED : MF_UNCHECKED), ID_OPT_MIN, L"Iniciar minimizado");
         AppendMenuW(mOpt, MF_STRING | (g_hotkey ? MF_CHECKED : MF_UNCHECKED), ID_OPT_HOTKEY, L"Atalho Ctrl+Alt+W");
         AppendMenuW(mOpt, MF_STRING | (g_timeRules ? MF_CHECKED : MF_UNCHECKED), ID_OPT_TIME, L"Fundo por horário");
+        AppendMenuW(mOpt, MF_STRING | (g_themeSync ? MF_CHECKED : MF_UNCHECKED), ID_OPT_THEMESYNC, L"Seguir tema do Windows");
         AppendMenuW(mOpt, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(mOpt, MF_STRING, ID_OPT_CHANGELOG, L"Log de alterações");
+        AppendMenuW(mOpt, MF_STRING, ID_OPT_ROLLBACK, L"Reverter versão anterior");
+        AppendMenuW(mOpt, MF_STRING, ID_OPT_UNINSTALL, L"Desinstalar");
         AppendMenuW(mOpt, MF_STRING, ID_OPT_REPAIR, L"Reparar instalação");
         AppendMenuW(mOpt, MF_STRING, ID_OPT_FOLDER, L"Abrir pasta de fundos");
         AppendMenuW(mOpt, MF_STRING, ID_OPT_COPY, L"Copiar caminho da imagem");
         AppendMenuW(menu, MF_POPUP, (UINT_PTR)mOpt, L"Opções");
+
+        /* Saturação */
+        HMENU mSat = CreateMenu();
+        static const int sats[4] = {50, 100, 150, 200};
+        for (int i = 0; i < 4; i++) {
+            wchar_t label[32];
+            wsprintfW(label, L"%d%%", sats[i]);
+            AppendMenuW(mSat, MF_STRING | ((int)(g_saturation * 100) == sats[i] ? MF_CHECKED : MF_UNCHECKED),
+                        ID_SAT_BASE + i, label);
+        }
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)mSat, L"Saturação");
 
         /* Remover do histórico */
         HMENU mRemove = CreateMenu();
@@ -1341,6 +1440,72 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
             g_timeRules = !g_timeRules;
             if (g_timeRules) ApplyTimeRule();
             wcscpy(msg, g_timeRules ? L"Fundo por horário ativado." : L"Fundo por horário desativado.");
+        } else if (cmd == ID_OPT_THEMESYNC) {
+            g_themeSync = !g_themeSync;
+            if (g_themeSync) ApplyThemeRule();
+            wcscpy(msg, g_themeSync ? L"Sincronização com tema ativada." : L"Sincronização desativada.");
+        } else if (cmd >= ID_SAT_BASE && cmd < ID_SAT_BASE + 4) {
+            static const int sats[4] = {50, 100, 150, 200};
+            g_saturation = (REAL)sats[cmd - ID_SAT_BASE] / 100.0f;
+            Refit();
+            wsprintfW(msg, L"Saturação: %d%%.", sats[cmd - ID_SAT_BASE]);
+        } else if (cmd == ID_OPT_CHANGELOG) {
+            MessageBoxW(h,
+                L"1.0.0 - Versão inicial\n"
+                L"1.1 - WebP animado,e GIF e slideshow\n"
+                L"1.2 - Vídeo MP4 via ffmpeg\n"
+                L"1.3 - Opções avançadas, tema e diagnóstico",
+                L"Log de alterações", MB_OK | MB_ICONINFORMATION);
+        } else if (cmd == ID_OPT_ROLLBACK) {
+            wchar_t self[MAX_PATH], old[MAX_PATH], back[MAX_PATH];
+            GetModuleFileNameW(NULL, self, MAX_PATH);
+            wcsncpy(old, self, MAX_PATH - 8); old[MAX_PATH - 8] = 0;
+            wcsncat(old, L".old", MAX_PATH - wcslen(old) - 1);
+            wcsncpy(back, self, MAX_PATH - 12); back[MAX_PATH - 12] = 0;
+            wcsncat(back, L".rollback", MAX_PATH - wcslen(back) - 1);
+            if (FileExistsW(old)) {
+                DeleteFileW(back);
+                if (MoveFileW(self, back) && MoveFileW(old, self)) {
+                    MessageBoxW(h, L"Versão anterior restaurada. O exe vai terminar.",
+                                L"Reverter", MB_OK | MB_ICONINFORMATION);
+                    PostQuitMessage(0);
+                } else wcscpy(msg, L"Não foi possível reverter.");
+            } else wcscpy(msg, L"Não existe versão anterior.");
+        } else if (cmd == ID_OPT_UNINSTALL) {
+            const wchar_t *names[] = {L"CONFIG", L"APPDATA"};
+            wchar_t dirs2[2][MAX_PATH];
+            wchar_t home[MAX_PATH], appdata[MAX_PATH];
+            GetEnvironmentVariableW(L"XDG_CONFIG_HOME", home, MAX_PATH);
+            JoinPath(dirs2[0], home, L"opencode");
+            GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
+            JoinPath(dirs2[1], appdata, L"opencode");
+            (void)names;
+            for (int i = 0; i < 2; i++) {
+                wchar_t cfg[MAX_PATH];
+                JoinPath(cfg, dirs2[i], L"opencode.json");
+                FILE *f = _wfopen(cfg, L"rb");
+                if (!f) continue;
+                char json[16384];
+                size_t n = fread(json, 1, sizeof(json) - 1, f);
+                fclose(f);
+                json[n] = 0;
+                char *p = strstr(json, "WallpaperOpenCode");
+                if (p) {
+                    char *a = p;
+                    while (a > json && *a != '"') a--;
+                    char *b = strchr(a + 1, '"');
+                    if (*a == '"' && b && b > a + 1) {
+                        size_t pre = (size_t)(a - json);
+                        size_t rest = strlen(json) - (size_t)(b - json) - 1;
+                        char out[20000];
+                        memcpy(out, json, pre);
+                        memcpy(out + pre, b + 1, rest + 1);
+                        FILE *o = _wfopen(cfg, L"wb");
+                        if (o) { fwrite(out, 1, strlen(out), o); fclose(o); }
+                    }
+                }
+            }
+            wcscpy(msg, L"Plugin removido da config. Pode apagar a pasta manualmente.");
         } else if (cmd == ID_OPT_REPAIR) {
             ResolveLocations();
             wcscpy(msg, L"Instalação reparada.");
@@ -1448,6 +1613,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
         return 0;
 
     case WM_DESTROY:
+        KillTimer(h, 5);
         if (g_hotkey) UnregisterHotKey(h, 1);
         Shell_NotifyIconW(NIM_DELETE, &g_nid);
         if (g_toastEnd) KillTimer(h, 2);
@@ -1849,13 +2015,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE prev, LPWSTR cmd, int show) {
 
     SetProcessDPIAware();
     srand((unsigned int)GetTickCount());
-    {
-        wchar_t self[MAX_PATH], old[MAX_PATH];
-        GetModuleFileNameW(NULL, self, MAX_PATH);
-        wcsncpy(old, self, MAX_PATH - 8); old[MAX_PATH - 8] = 0;
-        wcsncat(old, L".old", MAX_PATH - wcslen(old) - 1);
-        DeleteFileW(old);
-    }
     ResolveLocations();
     CheckForUpdates();
     if (g_installedNow) {
