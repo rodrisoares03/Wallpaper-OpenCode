@@ -900,7 +900,7 @@ static void Paint(HDC hdc) {
 
     /* slideshow */
     fillround(g, r_slides.x, r_slides.y, r_slides.w, r_slides.h, 10,
-              (ARGB)(g_slideshow ? 0xFF6457E8 : 0xFF242A35));
+              (ARGB)(g_slideshow ? 0xFF6457E8 : controlSurface));
     drawround(hdc, r_slides.x, r_slides.y, r_slides.w, r_slides.h, 10, rgb(C_BORDER));
     {
         wchar_t slideLabel[128];
@@ -918,9 +918,12 @@ static void Paint(HDC hdc) {
 
     /* notificação rica */
     if (g_toastEnd && g_toastTitle[0] && (int)GetTickCount() < g_toastEnd && r_toast.w > 0) {
-        fillround(g, r_toast.x - 4, r_toast.y - 4, r_toast.w + 8, r_toast.h + 8, 14, (ARGB)0x2A6457E8);
-        fillround(g, r_toast.x, r_toast.y, r_toast.w, r_toast.h, 12, (ARGB)0xF41B1F2B);
-        drawround(hdc, r_toast.x, r_toast.y, r_toast.w, r_toast.h, 12, rgb(C_ACCENT));
+        ARGB toastBg  = (ARGB)(0xFF000000 | (g_themeDark ? 0x1B1F2B : 0xFFFFFF));
+        ARGB toastShadow = g_themeDark ? (ARGB)0x2A6457E8 : (ARGB)0x18000000;
+        ARGB toastBar = g_themeDark ? (ARGB)0xFF2C3242 : (ARGB)0xFFE2E6ED;
+        fillround(g, r_toast.x - 4, r_toast.y - 4, r_toast.w + 8, r_toast.h + 8, 14, toastShadow);
+        fillround(g, r_toast.x, r_toast.y, r_toast.w, r_toast.h, 12, toastBg);
+        drawround(hdc, r_toast.x, r_toast.y, r_toast.w, r_toast.h, 12, rgb(g_themeDark ? C_ACCENT : C_BORDER));
         fillround(g, r_toast.x, r_toast.y, 6, r_toast.h, 3,
                   (ARGB)(g_toastKind == 2 ? 0xFFF47E7E : g_toastKind == 1 ? 0xFF5ECDD8 : 0xFF5CD39E));
 
@@ -934,7 +937,7 @@ static void Paint(HDC hdc) {
         int total = 5200, left = g_toastEnd - (int)GetTickCount();
         if (left < 0) left = 0;
         int barW = (int)((long long)(r_toast.w - 24) * left / total);
-        fillround(g, r_toast.x + 12, r_toast.y + r_toast.h - 10, r_toast.w - 24, 4, 2, (ARGB)0xFF2C3242);
+        fillround(g, r_toast.x + 12, r_toast.y + r_toast.h - 10, r_toast.w - 24, 4, 2, toastBar);
         if (barW > 0) fillround(g, r_toast.x + 12, r_toast.y + r_toast.h - 10, barW, 4, 2, (ARGB)0xFF7060F8);
     }
 
