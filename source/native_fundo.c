@@ -94,7 +94,8 @@ static int g_darkLevel = 1;
 static int g_videoFps = 12;
 static int g_videoScale = 960;
 static wchar_t g_settingsFile[MAX_PATH] = L"";
-static int g_themeSync = 1;
+static int g_themeSync = 0;
+static int g_winThemeDark = -1;
 static ARGB g_accent = (ARGB)0xFF7060F8;
 static int g_accentReady = 0;
 static REAL g_saturation = 1.0f;
@@ -106,6 +107,20 @@ static int g_slideSelCount = 0;
 static HINSTANCE g_hInst = NULL;
 static NOTIFYICONDATAW g_nid;
 #define WM_APP_TRAY (WM_USER + 1)
+#define WM_APP_VIDEO_DONE (WM_USER + 2)
+
+static int ConvertVideoToWebP(const wchar_t *input, wchar_t *outPath);
+
+typedef struct { wchar_t path[MAX_PATH]; } VideoJob;
+static int g_converting = 0;
+
+static DWORD WINAPI VideoThread(LPVOID param) {
+    VideoJob *job = (VideoJob *)param;
+    wchar_t out[MAX_PATH];
+    int ok = ConvertVideoToWebP(job->path, out);
+    PostMessageW(g_hwnd, WM_APP_VIDEO_DONE, ok ? 1 : 0, (LPARAM)job);
+    return 0;
+}
 #define ID_TRAY_SHOW 300
 #define ID_TRAY_PICK 301
 #define ID_TRAY_CLEAR 302
@@ -650,17 +665,18 @@ static void LoadImageFile(const wchar_t *path) {
                              _wcsicmp(rawExt, L".mkv") == 0 || _wcsicmp(rawExt, L".m4v") == 0);
 
     if (isVideo) {
-        ShowToast(L"A converter vídeo", L"A gerar animação WebP com ffmpeg...", 1);
-        wchar_t converted[MAX_PATH];
-        if (!ConvertVideoToWebP(actual, converted)) {
-            strcpy(g_status, "Não foi possível converter o vídeo. Use MP4, WEBM, MOV ou AVI.");
-            g_statusError = 1;
-            ShowToast(L"Erro no vídeo", L"Não foi possível converter este ficheiro.", 2);
-            InvalidateRect(g_hwnd, NULL, FALSE);
+        if (g_converting) {
+            ShowToast(L"A converter", L"Já há um vídeo a ser processado.", 1);
             return;
         }
-        wcsncpy(actual, converted, MAX_PATH - 1);
-        actual[MAX_PATH - 1] = 0;
+        g_converting = 1;
+        VideoJob *job = (VideoJob *)malloc(sizeof(VideoJob));
+        if (!job) { g_converting = 0; return; }
+        wcsncpy(job->path, actual, MAX_PATH - 1);
+        job->path[MAX_PATH - 1] = 0;
+        CreateThread(NULL, 0, VideoThread, job, 0, NULL);
+        ShowToast(L"A converter vídeo", L"A gerar animação WebP — a app continua responsiva.", 1);
+        return; /* conclusão chega por WM_APP_VIDEO_DONE */
     }
 
     const wchar_t *ext = wcsrchr(actual, L'.');
@@ -776,7 +792,7 @@ static void SaveSettings(void) {
     if (!g_settingsFile[0]) return;
     FILE *f = _wfopen(g_settingsFile, L"wb");
     if (!f) return;
-    fwprintf(f, L"interval=%d\nshuffle=%d\nstartmin=%d\nhotkey=%d\ntimerules=%d\ndark=%d\nfps=%d\nscale=%d\nthemesync=%d\nsaturation=%d\n",
+    fwprintf(f, L"interval=%d\nshuffle=%d\nstartmin=%d\nhotkey=%d\ntimerules=%d\ndark=%d\nfps=%d\nscale=%d\nthemesync2=%d\nsaturation=%d\n",
              g_interval, g_shuffle, g_startMin, g_hotkey, g_timeRules, g_darkLevel, g_videoFps, g_videoScale, g_themeSync,
              (int)(g_saturation * 100));
     fclose(f);
@@ -797,7 +813,7 @@ static void LoadSettings(void) {
         else if (!wcsncmp(line, L"dark=", 5)) { v = _wtoi(line + 5); if (v >= 0 && v <= 3) g_darkLevel = v; }
         else if (!wcsncmp(line, L"fps=", 4)) { v = _wtoi(line + 4); if (v >= 5 && v <= 30) g_videoFps = v; }
         else if (!wcsncmp(line, L"scale=", 6)) { v = _wtoi(line + 6); if (v >= 480 && v <= 1920) g_videoScale = v; }
-        else if (!wcsncmp(line, L"themesync=", 10)) g_themeSync = _wtoi(line + 10) != 0;
+        else if (!wcsncmp(line, L"themesync2=", 11)) g_themeSync = _wtoi(line + 11) != 0;
         else if (!wcsncmp(line, L"saturation=", 11)) { v = _wtoi(line + 11); if (v >= 50 && v <= 200) g_saturation = (REAL)v / 100.0f; }
     }
     fclose(f);
@@ -1012,7 +1028,7 @@ static void Paint(HDC hdc) {
     text(hdc,L"ENQUADRAMENTO",850,177,250,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE);
     fillround(g,r_mode.x,r_mode.y,r_mode.w,r_mode.h,10,controlSurface); drawround(hdc,r_mode.x,r_mode.y,r_mode.w,r_mode.h,10,rgb(C_BORDER));
     const wchar_t *modes[]={L"PREENCHER",L"AJUSTAR",L"ESTICAR",L"CENTRAR",L"LADRILHAR"};
-    text(hdc,modes[g_mode],r_mode.x+14,r_mode.y+8,260,26,hFontBold,C_ACCENT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    text(hdc,modes[g_mode],r_mode.x+14,r_mode.y+8,260,26,hFontBold,C_CYAN,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
     text(hdc,L"Clica para alternar o enquadramento",r_mode.x+14,r_mode.y+37,264,18,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
     text(hdc,L"TONALIDADE",850,291,250,16,hFontTiny,C_MUTED,DT_LEFT|DT_SINGLELINE);
     fillround(g,r_toggle.x,r_toggle.y,r_toggle.w,r_toggle.h,10,controlSurface); drawround(hdc,r_toggle.x,r_toggle.y,r_toggle.w,r_toggle.h,10,rgb(C_BORDER));
@@ -1118,7 +1134,8 @@ static RectI HoverRect(int idx) {
 
 static void ApplyThemeRule(void) {
     if (!g_themeSync || g_historyCount == 0) return;
-    int idx = g_themeDark ? (g_historyCount * 2) / 3 : 0;
+    int dark = g_winThemeDark >= 0 ? g_winThemeDark : g_themeDark;
+    int idx = dark ? (g_historyCount * 2) / 3 : 0;
     if (idx >= g_historyCount) idx = g_historyCount - 1;
     if (idx < 0) idx = 0;
     LoadImageFile(g_history[idx]);
@@ -1216,15 +1233,31 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) 
         return 0;
     }
 
+    case WM_APP_VIDEO_DONE: {
+        VideoJob *job = (VideoJob *)lParam;
+        g_converting = 0;
+        if (wParam) {
+            LoadImageFile(g_animFile);
+            SaveFitted();
+        } else {
+            strcpy(g_status, "Não foi possível converter o vídeo.");
+            g_statusError = 1;
+            ShowToast(L"Erro no vídeo", L"Não foi possível converter este ficheiro.", 2);
+        }
+        if (job) free(job);
+        InvalidateRect(h, NULL, FALSE);
+        return 0;
+    }
+
     case WM_HOTKEY:
         if (wParam == 1) { ShowWindow(h, SW_RESTORE); SetForegroundWindow(h); }
         return 0;
 
     case WM_TIMER:
         if (wParam == 5) {
-            if (g_themeWasDark < 0) g_themeWasDark = g_themeDark;
-            else if (g_themeWasDark != g_themeDark) {
-                g_themeWasDark = g_themeDark;
+            if (g_themeWasDark < 0) g_themeWasDark = g_winThemeDark;
+            else if (g_winThemeDark >= 0 && g_themeWasDark != g_winThemeDark) {
+                g_themeWasDark = g_winThemeDark;
                 ApplyThemeRule();
                 ShowToast(L"Tema do Windows", g_themeDark ? L"Fundo escuro aplicado." : L"Fundo claro aplicado.", 1);
             }
@@ -1641,6 +1674,7 @@ static void DetectWindowsTheme(void) {
         }
         if (status == ERROR_SUCCESS && type == REG_DWORD)
             g_themeDark = value == 0;
+            g_winThemeDark = g_themeDark;
         RegCloseKey(key);
     }
 }
