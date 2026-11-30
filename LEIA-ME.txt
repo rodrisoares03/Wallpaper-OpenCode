@@ -1,65 +1,62 @@
 ========================================================
- OPENCODE - ESTUDIO DE FUNDO (exe unico)
+ OPENCODE WALLPAPER  (exe unico)
 ========================================================
 
 Como usar
 ---------
-1. Coloque OpenCode Wallpaper.exe onde quiser (Downloads, Ambiente de
-   Trabalho, etc.) e dê dois cliques. O exe fica EXATAMENTE onde
-   foi descarregado — nunca é copiado para outra pasta.
-2. Todas as dependências são instaladas em:
-
+1. Coloque "OpenCode Wallpaper.exe" onde quiser e dê dois cliques.
+   O exe fica EXATAMENTE onde foi descarregado.
+2. As dependências vão para:
        %LOCALAPPDATA%\Wallpaper OpenCode
-       (normalmente C:\Users\<utilizador>\AppData\Local\Wallpaper OpenCode)
+   (plugin, ffmpeg, DLLs WebP, ícone e ficheiros de estado).
+3. Escolha a imagem/vídeo e clique em "Aplicar fundo".
+   Não é preciso reiniciar o OpenCode.
 
-   Lá ficam o plugin (dist\gui-experimental.cjs), libwebp.dll,
-   libsharpyuv.dll e o LEIA-ME.txt.
-3. O exe regista automaticamente o plugin no opencode.json.
-4. Na primeira vez, recarregue o OpenCode uma vez:
-   Settings > Extensions > Plugins > Reload no "opencode-wallpaper".
-5. Escolha a imagem (ou arraste para a prévia) e clique em
-   "Aplicar fundo".
-6. Não é preciso reiniciar: o OpenCode aplica a nova imagem
-   automaticamente em segundos.
-
-Funcoes extras
+Tipos de fundo
 --------------
-- Notificacoes ricas dentro da app (icone, titulo, mensagem e
-  barra de tempo), para tema atualizado, imagem pronta, modo,
-  tonalidade e fundo removido. Clique na notificacao para fechar.
-- Icone na bandeja do sistema: duplo clique abre o painel; botao
-  direito mostra apenas "Sair".
-- Historico das ultimas 10 imagens em wallpaper-history.txt.
-- H = aplicar a imagem seguinte do historico.
-- Videos: escolha MP4, WEBM, MOV, AVI, MKV ou M4V. O exe converte
-  para WebP animado com ffmpeg incluido e o fundo fica animado.
-  GIF e WebP animados sao usados tal qual.
-- Slideshow: botao "SLIDESHOW" ou tecla S alterna a troca automatica
-  de imagem a cada 10 segundos. Botao DIREITO no SLIDESHOW abre a
-  selecao: pode escolher ate 10 imagens do historico (uma ou mais).
-  Sem selecao, usa todas as imagens do historico.
-- Modos de enquadramento, escurecimento e tema claro/escuro.
+- Imagens: PNG, JPG, WEBP, GIF, BMP, TIF, ICO
+- Animações: GIF animado, WebP animado (rodam tal qual)
+- Vídeos: MP4, WEBM, MOV, AVI, MKV, M4V (convertidos para
+  WebP animado com o ffmpeg incluído)
 
-Ficheiros escritos na pasta Wallpaper OpenCode
-------------------------------------------------
-   wallpaper.txt        - caminho da imagem aplicada
-   wallpaper-source.txt - caminho da imagem original
-   wallpaper-fit.png    - imagem ajustada à janela
+Enquadramento
+-------------
+Clique no botão MODO para alternar:
+PREENCHER / AJUSTAR / ESTICAR / CENTRAR / LADRILHAR
+Clique no botão TONALIDADE para 4 níveis de escurecimento.
 
-WebP
-----
-O descodificador oficial libwebp 1.4.0 está incluído na pasta de
-dependências. Não é preciso instalar a WebP Image Extension.
+Slideshow
+---------
+Botão SLIDESHOW ou tecla S liga/desliga.
+Botão DIREITO no SLIDESHOW abre o painel de opções:
 
-Dica
-----
-Pode arrastar um vídeo para a prévia ou abrir o exe com o vídeo
-como argumento: "OpenCode Wallpaper.exe" "video.mp4"
+- Intervalo: 5 / 10 / 30 / 60 segundos
+- Ordem: sequencial ou aleatória (shuffle)
+- Vídeo: fps (5-30) e largura (480-1280 px)
+- Iniciar minimizado
+- Atalho global Ctrl+Alt+W
+- Fundo por horário (manhã/tarde/noite)
+- Reparar instalação
+- Abrir pasta de fundos
+- Copiar caminho da imagem
+- Remover do histórico
+- Selecionar até 10 imagens do histórico (uma ou mais)
+
+Todas as opções ficam guardadas em settings.txt.
 
 Atalhos
 -------
-Ctrl+O = escolher | Enter = aplicar | H = historico | S = slideshow | Esc = sair
+Ctrl+O = escolher    Enter = aplicar    S = slideshow
+H = imagem seguinte do histórico        F = abrir pasta
+C = copiar caminho   I = diagnóstico    R = reparar
+Ctrl+Alt+W = abrir painel (global)      Esc = sair
 
-SmartScreen
------------
-O exe não é assinado: "Mais informacoes" > "Executar assim mesmo".
+Bandeja do sistema
+------------------
+Duplo clique abre o painel; botão direito mostra só "Sair".
+
+Notas
+-----
+O OpenCode Desktop não carrega plugins de caminhos com espaços,
+por isso é criado o alias sem espaços WallpaperOpenCode.
+O exe não é assinado: SmartScreen > Mais informações > Executar.

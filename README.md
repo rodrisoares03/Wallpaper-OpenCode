@@ -45,7 +45,11 @@ URL: https://github.com/rodrisoares03/Wallpaper-OpenCode
 - Notificações ricas com ícone, título, mensagem e barra de tempo
 - Ícone na bandeja: duplo clique abre o painel, botão direito mostra apenas **Sair**
 - Histórico das últimas 8 imagens (`wallpaper-history.txt`) + atalho `H`
-- **Slideshow**: troca automática a cada 10 s (botão *SLIDESHOW* ou tecla `S`); **botão direito no SLIDESHOW** permite selecionar até 10 imagens do histórico (uma ou mais)
+- **Slideshow**: troca automática (botão *SLIDESHOW* ou tecla `S`); **botão direito no SLIDESHOW** abre opções — intervalo 5/10/30/60 s, ordem sequencial/aleatória, FPS e resolução de vídeo, iniciar minimizado, atalho global, fundo por horário, reparar, abrir pasta, copiar caminho, remover do histórico e selecionar até 10 imagens
+- **Enquadramento**: PREENCHER / AJUSTAR / ESTICAR / CENTRAR / LADRILHAR
+- **Tonalidade**: 4 níveis de escurecimento
+- **Configurações persistidas** em `settings.txt`
+- **Atalhos**: `Ctrl+O`, `Enter`, `S`, `H`, `F`, `C`, `I`, `R`, `Esc` e global `Ctrl+Alt+W`
 - **Animações e vídeo**: GIF / WebP animados são usados tal qual; **MP4, WEBM, MOV, AVI, MKV e M4V são convertidos para WebP animado** com o ffmpeg incluído e rodam como fundo
 
 ## Como funciona a atualização
